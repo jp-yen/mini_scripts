@@ -2,7 +2,7 @@
 rem Build RadiusTest as a single standalone executable with .NET 10
 setlocal
 echo Building standalone RadiusTest.exe (.NET 10)...
-dotnet publish -c Release -r win-x64 --self-contained false /p:PublishSingleFile=true
+dotnet publish -c Release -r win-x64 --self-contained false /p:PublishSingleFile=true /p:DebugType=none /p:DebugSymbols=false
 if errorlevel 1 (
     echo Build FAILED.
     exit /b 1

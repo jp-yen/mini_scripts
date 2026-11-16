@@ -1,6 +1,7 @@
 // Crypto.cs - 暗号処理ヘルパー (PAP / CHAP / MS-CHAPv2 / Authenticator 検証)
 
 using System;
+using System.Numerics;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -21,19 +22,17 @@ namespace RadiusTest
             Buffer.BlockCopy(pw, 0, padded, 0, pw.Length);
 
             byte[] cipher = new byte[paddedLen];
-            using var md5 = MD5.Create();
-            byte[] prev = reqAuth;
+            ReadOnlySpan<byte> prev = reqAuth.AsSpan(0, 16);
+            byte[] hashInput = new byte[secret.Length + 16];
+            Buffer.BlockCopy(secret, 0, hashInput, 0, secret.Length);
 
             for (int i = 0; i < paddedLen; i += 16)
             {
-                byte[] hashInput = new byte[secret.Length + prev.Length];
-                Buffer.BlockCopy(secret, 0, hashInput, 0, secret.Length);
-                Buffer.BlockCopy(prev, 0, hashInput, secret.Length, prev.Length);
-                byte[] b = md5.ComputeHash(hashInput);
+                prev.CopyTo(hashInput.AsSpan(secret.Length, 16));
+                byte[] b = MD5.HashData(hashInput);
 
                 for (int j = 0; j < 16; j++) cipher[i + j] = (byte)(padded[i + j] ^ b[j]);
-                prev = new byte[16];
-                Buffer.BlockCopy(cipher, i, prev, 0, 16);
+                prev = cipher.AsSpan(i, 16);
             }
             return cipher;
         }
@@ -69,19 +68,14 @@ namespace RadiusTest
 
             for (int i = 0; i < 8; i++)
             {
-                byte b = key[i];
-                int bitCount = 0;
-                for (int k = 1; k < 8; k++) if ((b & (1 << k)) != 0) bitCount++;
-                key[i] = (bitCount % 2 == 0) ? (byte)((b & 0xfe) | 1) : (byte)(b & 0xfe);
+                uint upper7 = (uint)(key[i] & 0xfe);
+                key[i] = (BitOperations.PopCount(upper7) % 2 == 0) ? (byte)(upper7 | 1) : (byte)upper7;
             }
             return key;
         }
 
-        private static byte[] DesEncrypt(byte[] key8, byte[] plain8)
+        private static byte[] DesEncrypt(DES des, byte[] key8, byte[] plain8)
         {
-            using var des = DES.Create();
-            des.Mode = CipherMode.ECB;
-            des.Padding = PaddingMode.None;
             des.Key = key8;
             return des.EncryptEcb(plain8, PaddingMode.None);
         }
@@ -96,16 +90,18 @@ namespace RadiusTest
             byte[] k2 = CreateDesKey(zPasswordHash, 7);
             byte[] k3 = CreateDesKey(zPasswordHash, 14);
 
-            Buffer.BlockCopy(DesEncrypt(k1, challenge8), 0, response, 0, 8);
-            Buffer.BlockCopy(DesEncrypt(k2, challenge8), 0, response, 8, 8);
-            Buffer.BlockCopy(DesEncrypt(k3, challenge8), 0, response, 16, 8);
+            using var des = DES.Create();
+            des.Mode = CipherMode.ECB;
+            des.Padding = PaddingMode.None;
+
+            Buffer.BlockCopy(DesEncrypt(des, k1, challenge8), 0, response, 0, 8);
+            Buffer.BlockCopy(DesEncrypt(des, k2, challenge8), 0, response, 8, 8);
+            Buffer.BlockCopy(DesEncrypt(des, k3, challenge8), 0, response, 16, 8);
             return response;
         }
 
-        public static byte[] GenerateMsChap2Response(string userName, string password, byte[] authChallenge16, byte[] peerChallenge16)
+        private static byte[] ChallengeHash(byte[] peerChallenge16, byte[] authChallenge16, string userName)
         {
-            byte[] passwordHash = Md4.Hash(Encoding.Unicode.GetBytes(password));
-
             string cleanUser = userName;
             int bs = cleanUser.IndexOf('\\');
             if (bs >= 0) cleanUser = cleanUser.Substring(bs + 1);
@@ -119,7 +115,13 @@ namespace RadiusTest
             byte[] fullHash = SHA1.HashData(toHash);
             byte[] challenge8 = new byte[8];
             Buffer.BlockCopy(fullHash, 0, challenge8, 0, 8);
+            return challenge8;
+        }
 
+        public static byte[] GenerateMsChap2Response(string userName, string password, byte[] authChallenge16, byte[] peerChallenge16)
+        {
+            byte[] passwordHash = Md4.Hash(Encoding.Unicode.GetBytes(password));
+            byte[] challenge8 = ChallengeHash(peerChallenge16, authChallenge16, userName);
             return ChallengeResponse(challenge8, passwordHash);
         }
 
@@ -135,17 +137,7 @@ namespace RadiusTest
             Buffer.BlockCopy(magic1, 0, toHash1, 40, magic1.Length);
             byte[] digest1 = SHA1.HashData(toHash1);
 
-            string cleanUser = userName;
-            int bs = cleanUser.IndexOf('\\');
-            if (bs >= 0) cleanUser = cleanUser.Substring(bs + 1);
-            byte[] userBytes = Encoding.UTF8.GetBytes(cleanUser);
-            byte[] toHash2 = new byte[16 + 16 + userBytes.Length];
-            Buffer.BlockCopy(peerChallenge16, 0, toHash2, 0, 16);
-            Buffer.BlockCopy(authChallenge16, 0, toHash2, 16, 16);
-            Buffer.BlockCopy(userBytes, 0, toHash2, 32, userBytes.Length);
-            byte[] fullHash2 = SHA1.HashData(toHash2);
-            byte[] challenge8 = new byte[8];
-            Buffer.BlockCopy(fullHash2, 0, challenge8, 0, 8);
+            byte[] challenge8 = ChallengeHash(peerChallenge16, authChallenge16, userName);
 
             byte[] magic2 = Encoding.ASCII.GetBytes("Pad to make it do more than one iteration");
             byte[] toHash3 = new byte[20 + 8 + magic2.Length];
@@ -155,6 +147,39 @@ namespace RadiusTest
             byte[] digest2 = SHA1.HashData(toHash3);
 
             return Printer.ToHex(digest2).ToUpperInvariant();
+        }
+
+        /// <summary>
+        /// MS-CHAPv2 (RFC 2759) の挑戰 (authChallenge / peerChallenge) と 50 バイトの MS-CHAP2-Response ペイロードを一括生成します。
+        /// </summary>
+        public static (byte[] AuthChallenge, byte[] PeerChallenge, byte[] NtResponse, byte[] MsChap2ResponsePayload) CreateMsChap2Exchange(
+            byte ident, string userName, string password)
+        {
+            byte[] authChallenge = new byte[16];
+            RandomNumberGenerator.Fill(authChallenge);
+            byte[] peerChallenge = new byte[16];
+            RandomNumberGenerator.Fill(peerChallenge);
+
+            byte[] ntResponse = GenerateMsChap2Response(userName, password, authChallenge, peerChallenge);
+
+            byte[] msChap2Resp = new byte[50];
+            msChap2Resp[0] = ident; // Ident
+            msChap2Resp[1] = 0;     // Flags
+            Buffer.BlockCopy(peerChallenge, 0, msChap2Resp, 2, 16);
+            Buffer.BlockCopy(ntResponse, 0, msChap2Resp, 26, 24);
+
+            return (authChallenge, peerChallenge, ntResponse, msChap2Resp);
+        }
+
+        /// <summary>
+        /// サーバーから返された MS-CHAP2-Success 文字列内の S=&lt;40桁HEX&gt; が期待値と一致するか検証します (RFC 2759 相互認証)。
+        /// </summary>
+        public static bool VerifyMsChap2SuccessString(string? succStr, string? expectedAuthResp)
+        {
+            if (string.IsNullOrEmpty(succStr) || string.IsNullOrEmpty(expectedAuthResp)) return false;
+            int sIdx = succStr.IndexOf("S=", StringComparison.OrdinalIgnoreCase);
+            if (sIdx < 0 || succStr.Length < sIdx + 2 + 40) return false;
+            return string.Equals(succStr.Substring(sIdx + 2, 40), expectedAuthResp, StringComparison.OrdinalIgnoreCase);
         }
 
         // Response Authenticator および Message-Authenticator の検証
@@ -174,19 +199,21 @@ namespace RadiusTest
                 rawResponse.AsSpan(4, 16));
         }
 
-        public static bool VerifyMessageAuth(byte[]? rawResponse, byte[]? reqAuth, byte[]? secret)
+        public static bool VerifyMessageAuth(byte[]? rawResponse, byte[]? reqAuth, byte[]? secret, bool requirePresent = false)
         {
             if (rawResponse == null || rawResponse.Length < 20 || reqAuth == null || reqAuth.Length < 16 || secret == null)
                 return false;
 
             int off = 20;
             int foundOff = -1;
+            bool hasEapMessage = false;
             while (off + 2 <= rawResponse.Length)
             {
                 byte type = rawResponse[off];
                 int len = rawResponse[off + 1];
                 if (len < 2 || off + len > rawResponse.Length) break;
-                if (type == 80)
+                if (type == RadiusAttrType.EapMessage) hasEapMessage = true;
+                if (type == RadiusAttrType.MessageAuthenticator)
                 {
                     // RFC 3579 / BlastRADIUS 対策: 長さが 18 バイト以外、または複数個の Type 80 が存在する場合は不正
                     if (len != 18 || foundOff >= 0) return false;
@@ -194,15 +221,18 @@ namespace RadiusTest
                 }
                 off += len;
             }
-            if (foundOff < 0) return true;
+            if (foundOff < 0)
+            {
+                // RFC 3579 Section 3.2: EAP-Message が含まれるパケット、または呼び出し元が必須と指定した場合は Type 80 欠落を不正と判定
+                return !(requirePresent || hasEapMessage);
+            }
 
             byte[] scratch = new byte[rawResponse.Length];
             Buffer.BlockCopy(rawResponse, 0, scratch, 0, rawResponse.Length);
             Buffer.BlockCopy(reqAuth, 0, scratch, 4, 16);
             Array.Clear(scratch, foundOff, 16);
 
-            using var hmac = new HMACMD5(secret);
-            byte[] expected = hmac.ComputeHash(scratch);
+            byte[] expected = HMACMD5.HashData(secret, scratch);
             return CryptographicOperations.FixedTimeEquals(
                 expected.AsSpan(0, 16),
                 rawResponse.AsSpan(foundOff, 16));

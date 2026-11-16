@@ -69,22 +69,26 @@ namespace RadiusTest
                 errors &= ~SslPolicyErrors.RemoteCertificateNameMismatch;
             }
 
-            if (CaCerts.Count > 0 && chain != null)
+            if (CaCerts.Count > 0 && chain != null && cert != null)
             {
-                chain.ChainPolicy.ExtraStore.AddRange(CaCerts.ToArray());
-                chain.ChainPolicy.VerificationFlags = X509VerificationFlags.AllowUnknownCertificateAuthority;
-                bool ok = chain.Build((X509Certificate2)cert!);
-                if (ok)
+                // .NET 10 CustomTrustStore: システムのルートストアではなく指定された CA 証明書群のみを信頼アンカーとして厳格検証
+                chain.ChainPolicy.TrustMode = X509ChainTrustMode.CustomRootTrust;
+                chain.ChainPolicy.CustomTrustStore.Clear();
+                foreach (var ca in CaCerts)
                 {
-                    var root = chain.ChainElements[chain.ChainElements.Count - 1].Certificate;
-                    foreach (var ca in CaCerts)
-                    {
-                        if (root.Thumbprint.Equals(ca.Thumbprint, StringComparison.OrdinalIgnoreCase))
-                        {
-                            errors &= ~SslPolicyErrors.RemoteCertificateChainErrors;
-                            break;
-                        }
-                    }
+                    chain.ChainPolicy.CustomTrustStore.Add(ca);
+                    chain.ChainPolicy.ExtraStore.Add(ca);
+                }
+                chain.ChainPolicy.RevocationMode = X509RevocationMode.NoCheck;
+                if (O.NoNameCheck)
+                {
+                    chain.ChainPolicy.VerificationFlags |= X509VerificationFlags.IgnoreInvalidName;
+                }
+
+                using var serverCert = new X509Certificate2(cert);
+                if (chain.Build(serverCert))
+                {
+                    errors &= ~SslPolicyErrors.RemoteCertificateChainErrors;
                 }
             }
 
@@ -94,6 +98,24 @@ namespace RadiusTest
         public X509Certificate? SelectClientCertificate(object sender, string targetHost, X509CertificateCollection localCerts, X509Certificate? remoteCert, string[] acceptableIssuers)
         {
             return ClientCert;
+        }
+
+        /// <summary>
+        /// TLS ハンドシェイク確立後のプロトコル・暗号スイート・サーバー証明書・相互認証状態をログ出力します。
+        /// </summary>
+        public void LogNegotiatedState(SslStream ssl, string headlinePrefix)
+        {
+            Progress.Log(Phase, PState.Ok, $"{headlinePrefix}: {ssl.SslProtocol}, 暗号スイート {ssl.NegotiatedCipherSuite}", "Supplicant <--> RADIUS");
+
+            if (ssl.RemoteCertificate != null)
+            {
+                using var sc = new X509Certificate2(ssl.RemoteCertificate);
+                Progress.Info(Phase, $"サーバー証明書: {sc.Subject} (発行者: {sc.Issuer})");
+            }
+            if (ssl.IsMutuallyAuthenticated)
+            {
+                Progress.Info(Phase, "相互 TLS 確立（サーバーがクライアント証明書を受入）");
+            }
         }
     }
 }

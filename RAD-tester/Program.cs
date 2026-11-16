@@ -14,9 +14,6 @@ namespace RadiusTest
         [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]
         private static extern bool AttachConsole(int dwProcessId);
 
-        [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]
-        private static extern bool FreeConsole();
-
         private const int ATTACH_PARENT_PROCESS = -1;
 
         [STAThread]
@@ -78,8 +75,8 @@ namespace RadiusTest
                         return 0;
 
                     case "gencert":
-                        string certOut = (++i < args.Length && !args[i].StartsWith("-")) ? args[i] : "test_cert.pem";
-                        string keyOut = (++i < args.Length && !args[i].StartsWith("-")) ? args[i] : "test_key.pem";
+                        string certOut = (i + 1 < args.Length && !args[i + 1].StartsWith("-")) ? args[++i] : "test_cert.pem";
+                        string keyOut = (i + 1 < args.Length && !args[i + 1].StartsWith("-")) ? args[++i] : "test_key.pem";
                         try
                         {
                             CertHelper.GenerateSelfSignedCertificate(certOut, keyOut);
@@ -444,6 +441,7 @@ RadSec & TLS オプション:
   -insecure                  サーバー証明書の検証をスキップ (自己署名証明書を受入)
   -nonamecheck               サーバー証明書とホスト名の不一致を無視
   -sni <hostname>            TLS SNI (Server Name Indication) ホスト名の上書き
+  -gencert [cert] [key]      テスト用の自己署名証明書と秘密鍵 (PEM) を生成 (既定: test_cert.pem, test_key.pem)
 
 EAP 認証オプション:
   -eap <tls|ttls|peap|peapv1|gtc|fast|teap>  EAP 認証モードを有効化

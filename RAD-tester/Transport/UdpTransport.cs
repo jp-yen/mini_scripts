@@ -9,9 +9,7 @@ namespace RadiusTest
     public class UdpTransport : ITransport
     {
         private Socket? _sock;
-        private readonly Options _o;
-
-        public UdpTransport(Options o) { _o = o; }
+        private readonly byte[] _recvBuf = new byte[65536];
 
         public bool Open(IPEndPoint ep)
         {
@@ -50,12 +48,11 @@ namespace RadiusTest
         {
             if (_sock == null) return null;
             _sock.ReceiveTimeout = timeoutMs;
-            byte[] buf = new byte[65536];
             try
             {
-                int n = _sock.Receive(buf);
+                int n = _sock.Receive(_recvBuf);
                 byte[] res = new byte[n];
-                Buffer.BlockCopy(buf, 0, res, 0, n);
+                Buffer.BlockCopy(_recvBuf, 0, res, 0, n);
                 return res;
             }
             catch (SocketException se) when (se.SocketErrorCode == SocketError.ConnectionReset)

@@ -1,7 +1,6 @@
 // Md4.cs - MD4 ハッシュ実装 (NT ハッシュ用 / MS-CHAPv2)
 
 using System;
-using System.Security.Cryptography;
 
 namespace RadiusTest
 {

@@ -159,7 +159,7 @@ namespace RadiusTest
         /// </summary>
         private int AddAuthGroup(Panel pnlLeft, int curY)
         {
-            grpAuth = new GroupBox
+            var grpAuth = new GroupBox
             {
                 Text = "認証情報 & 方式",
                 Location = new Point(4, curY),
@@ -215,7 +215,7 @@ namespace RadiusTest
         /// </summary>
         private int AddEapGroup(Panel pnlLeft, int curY)
         {
-            grpEap = new GroupBox
+            var grpEap = new GroupBox
             {
                 Text = "EAP 認証設定 (802.1X)",
                 Location = new Point(4, curY),
@@ -379,8 +379,6 @@ namespace RadiusTest
         }
 
         /// <summary>
-        /// オーセンティケーター (NAS) 属性設定グループ。
-        /// <summary>
         /// トグルボタンの ON/OFF 状態・カラー・対象コントロールの有効/無効を設定します。
         /// </summary>
         public static void SetToggleState(Button btn, Control ctrl, Label lbl, bool on)
@@ -405,7 +403,7 @@ namespace RadiusTest
             }
         }
 
-        private Button CreateNasToggleButton(Control ctrl, Label lbl, bool initialOn, string tipText, ToolTip tip)
+        private Button CreateNasToggleButton(Control ctrl, Label lbl, bool initialOn, string tipText)
         {
             var btn = new Button
             {
@@ -426,7 +424,7 @@ namespace RadiusTest
                 SetToggleState(btn, ctrl, lbl, !cur);
             };
 
-            tip.SetToolTip(btn, tipText);
+            _toolTip.SetToolTip(btn, tipText);
             return btn;
         }
 
@@ -435,20 +433,12 @@ namespace RadiusTest
         /// </summary>
         private int AddNasGroup(Panel pnlNas, int curY)
         {
-            grpNas = new GroupBox
+            var grpNas = new GroupBox
             {
                 Text = "オーセンティケーター (NAS) 属性設定 (RFC 2865 / 3162 / 3580)",
                 Location = new Point(4, curY),
                 Size = new Size(GroupWidth, 234),
                 Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
-            };
-
-            var tip = new ToolTip
-            {
-                AutoPopDelay = 8000,
-                InitialDelay = 300,
-                ReshowDelay = 150,
-                ShowAlways = true
             };
 
             int y = 22;
@@ -461,10 +451,10 @@ namespace RadiusTest
             // 1. NAS-Identifier (Type 32)
             lblNasId = new Label { Text = "NAS-Identifier:", Location = new Point(lblX, y + 2), Size = new Size(lblW, 20) };
             txtNasId = new TextBox { Location = new Point(inputX, y), Size = new Size(inputW, 22) };
-            btnNasId = CreateNasToggleButton(txtNasId, lblNasId, false, "クリックでON/OFF切替 (ホスト名など。OFF時は送信されません)", tip);
+            btnNasId = CreateNasToggleButton(txtNasId, lblNasId, false, "クリックでON/OFF切替 (ホスト名など。OFF時は送信されません)");
             txtNasId.TextChanged += (s, e) => { if (!string.IsNullOrEmpty(txtNasId.Text) && !(bool)(btnNasId.Tag ?? false)) SetToggleState(btnNasId, txtNasId, lblNasId, true); };
-            tip.SetToolTip(lblNasId, "ホスト名など (OFF時は送信されません)");
-            tip.SetToolTip(txtNasId, "ホスト名など");
+            _toolTip.SetToolTip(lblNasId, "ホスト名など (OFF時は送信されません)");
+            _toolTip.SetToolTip(txtNasId, "ホスト名など");
 
             // 2. NAS-Port-Type (Type 61)
             y += rowH;
@@ -488,10 +478,10 @@ namespace RadiusTest
                 "21: FDDI"
             });
             cmbNasPortType.SelectedIndex = 0;
-            btnNasPortType = CreateNasToggleButton(cmbNasPortType, lblNasPortType, false, "クリックでON/OFF切替 (接続方法。OFF時は送信されません)", tip);
+            btnNasPortType = CreateNasToggleButton(cmbNasPortType, lblNasPortType, false, "クリックでON/OFF切替 (接続方法。OFF時は送信されません)");
             cmbNasPortType.SelectedIndexChanged += (s, e) => { if (cmbNasPortType.SelectedIndex > 0 && !(bool)(btnNasPortType.Tag ?? false)) SetToggleState(btnNasPortType, cmbNasPortType, lblNasPortType, true); };
-            tip.SetToolTip(lblNasPortType, "接続方法 (OFF時は送信されません)");
-            tip.SetToolTip(cmbNasPortType, "接続方法");
+            _toolTip.SetToolTip(lblNasPortType, "接続方法 (OFF時は送信されません)");
+            _toolTip.SetToolTip(cmbNasPortType, "接続方法");
 
             // 3. NAS-Port (Type 5)
             y += rowH;
@@ -504,45 +494,45 @@ namespace RadiusTest
                 Maximum = 65535,
                 Value = 0
             };
-            btnNasPort = CreateNasToggleButton(numNasPort, lblNasPort, false, "クリックでON/OFF切替 (論理ポート番号。OFF時は送信されません)", tip);
-            tip.SetToolTip(lblNasPort, "論理インターフェース番号 (OFF時は送信されません)");
-            tip.SetToolTip(numNasPort, "論理インターフェース番号");
+            btnNasPort = CreateNasToggleButton(numNasPort, lblNasPort, false, "クリックでON/OFF切替 (論理ポート番号。OFF時は送信されません)");
+            _toolTip.SetToolTip(lblNasPort, "論理インターフェース番号 (OFF時は送信されません)");
+            _toolTip.SetToolTip(numNasPort, "論理インターフェース番号");
 
             // 4. NAS-Port-Id (Type 87)
             y += rowH;
             lblNasPortId = new Label { Text = "NAS-Port-Id:", Location = new Point(lblX, y + 2), Size = new Size(lblW, 20) };
             txtNasPortId = new TextBox { Location = new Point(inputX, y), Size = new Size(inputW, 22) };
-            btnNasPortId = CreateNasToggleButton(txtNasPortId, lblNasPortId, false, "クリックでON/OFF切替 (ポート名、SSID。OFF時は送信されません)", tip);
+            btnNasPortId = CreateNasToggleButton(txtNasPortId, lblNasPortId, false, "クリックでON/OFF切替 (ポート名、SSID。OFF時は送信されません)");
             txtNasPortId.TextChanged += (s, e) => { if (!string.IsNullOrEmpty(txtNasPortId.Text) && !(bool)(btnNasPortId.Tag ?? false)) SetToggleState(btnNasPortId, txtNasPortId, lblNasPortId, true); };
-            tip.SetToolTip(lblNasPortId, "ポート名、SSID (OFF時は送信されません)");
-            tip.SetToolTip(txtNasPortId, "ポート名、SSID");
+            _toolTip.SetToolTip(lblNasPortId, "ポート名、SSID (OFF時は送信されません)");
+            _toolTip.SetToolTip(txtNasPortId, "ポート名、SSID");
 
             // 5. Called-Station-Id (Type 30)
             y += rowH;
             lblCalledStationId = new Label { Text = "Called-Station-Id:", Location = new Point(lblX, y + 2), Size = new Size(lblW, 20) };
             txtCalledStationId = new TextBox { Location = new Point(inputX, y), Size = new Size(inputW, 22) };
-            btnCalledStationId = CreateNasToggleButton(txtCalledStationId, lblCalledStationId, false, "クリックでON/OFF切替 (APのMAC:SSIDなど。OFF時は送信されません)", tip);
+            btnCalledStationId = CreateNasToggleButton(txtCalledStationId, lblCalledStationId, false, "クリックでON/OFF切替 (APのMAC:SSIDなど。OFF時は送信されません)");
             txtCalledStationId.TextChanged += (s, e) => { if (!string.IsNullOrEmpty(txtCalledStationId.Text) && !(bool)(btnCalledStationId.Tag ?? false)) SetToggleState(btnCalledStationId, txtCalledStationId, lblCalledStationId, true); };
-            tip.SetToolTip(lblCalledStationId, "APのMAC:SSID など (OFF時は送信されません)");
-            tip.SetToolTip(txtCalledStationId, "APのMAC:SSID など");
+            _toolTip.SetToolTip(lblCalledStationId, "APのMAC:SSID など (OFF時は送信されません)");
+            _toolTip.SetToolTip(txtCalledStationId, "APのMAC:SSID など");
 
             // 6. NAS-IP-Address (Type 4: IPv4)
             y += rowH;
             lblNasIp = new Label { Text = "NAS-IP-Address:", Location = new Point(lblX, y + 2), Size = new Size(lblW, 20) };
             txtNasIp = new TextBox { Location = new Point(inputX, y), Size = new Size(inputW, 22) };
-            btnNasIp = CreateNasToggleButton(txtNasIp, lblNasIp, true, "クリックでON/OFF切替 (空欄時はローカルIPv4自動設定、OFF時は送信されません)", tip);
+            btnNasIp = CreateNasToggleButton(txtNasIp, lblNasIp, true, "クリックでON/OFF切替 (空欄時はローカルIPv4自動設定、OFF時は送信されません)");
             txtNasIp.TextChanged += (s, e) => { if (!string.IsNullOrEmpty(txtNasIp.Text) && !(bool)(btnNasIp.Tag ?? false)) SetToggleState(btnNasIp, txtNasIp, lblNasIp, true); };
-            tip.SetToolTip(lblNasIp, "IPv4 NAS アドレス。空欄時はローカルIPv4自動設定 (OFF時は送信されません)");
-            tip.SetToolTip(txtNasIp, "IPv4 NAS アドレス。空欄時はローカルIPv4自動設定");
+            _toolTip.SetToolTip(lblNasIp, "IPv4 NAS アドレス。空欄時はローカルIPv4自動設定 (OFF時は送信されません)");
+            _toolTip.SetToolTip(txtNasIp, "IPv4 NAS アドレス。空欄時はローカルIPv4自動設定");
 
             // 7. NAS-IPv6-Address (Type 95: IPv6)
             y += rowH;
             lblNasIpv6 = new Label { Text = "NAS-IPv6-Address:", Location = new Point(lblX, y + 2), Size = new Size(lblW, 20) };
             txtNasIpv6 = new TextBox { Location = new Point(inputX, y), Size = new Size(inputW, 22) };
-            btnNasIpv6 = CreateNasToggleButton(txtNasIpv6, lblNasIpv6, false, "クリックでON/OFF切替 (空欄時はローカルIPv6自動設定、OFF時は送信されません)", tip);
+            btnNasIpv6 = CreateNasToggleButton(txtNasIpv6, lblNasIpv6, false, "クリックでON/OFF切替 (空欄時はローカルIPv6自動設定、OFF時は送信されません)");
             txtNasIpv6.TextChanged += (s, e) => { if (!string.IsNullOrEmpty(txtNasIpv6.Text) && !(bool)(btnNasIpv6.Tag ?? false)) SetToggleState(btnNasIpv6, txtNasIpv6, lblNasIpv6, true); };
-            tip.SetToolTip(lblNasIpv6, "IPv6 NAS アドレス。空欄時はローカルIPv6自動設定 (OFF時は送信されません)");
-            tip.SetToolTip(txtNasIpv6, "IPv6 NAS アドレス。空欄時はローカルIPv6自動設定");
+            _toolTip.SetToolTip(lblNasIpv6, "IPv6 NAS アドレス。空欄時はローカルIPv6自動設定 (OFF時は送信されません)");
+            _toolTip.SetToolTip(txtNasIpv6, "IPv6 NAS アドレス。空欄時はローカルIPv6自動設定");
 
             // ボタンの Y 位置を設定
             btnNasId.Location = new Point(10, 22);
@@ -572,20 +562,12 @@ namespace RadiusTest
         /// </summary>
         private int AddCustomAttrsGroup(Panel pnlNas, int curY)
         {
-            grpCustomAttrs = new GroupBox
+            var grpCustomAttrs = new GroupBox
             {
                 Text = "任意追加属性 (カスタム RADIUS 属性)",
                 Location = new Point(4, curY),
                 Size = new Size(GroupWidth, 180),
                 Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
-            };
-
-            var tip = new ToolTip
-            {
-                AutoPopDelay = 8000,
-                InitialDelay = 300,
-                ReshowDelay = 150,
-                ShowAlways = true
             };
 
             var lblDesc = new Label
@@ -605,7 +587,7 @@ namespace RadiusTest
                 Font = new Font("Consolas", 9F, FontStyle.Regular, GraphicsUnit.Point)
             };
 
-            tip.SetToolTip(txtCustomAttrs, "1行に1属性を指定してください (例: 32=host, Reply-Message=msg, 26=0xHEX)");
+            _toolTip.SetToolTip(txtCustomAttrs, "1行に1属性を指定してください (例: 32=host, Reply-Message=msg, 26=0xHEX)");
 
             grpCustomAttrs.Controls.AddRange(new Control[] { lblDesc, txtCustomAttrs });
             pnlNas.Controls.Add(grpCustomAttrs);
@@ -615,17 +597,26 @@ namespace RadiusTest
         /// <summary>
         /// 右パネル: 結果タブ (TabControl) を構築します。パケットタブ内のスプリッターを返します。
         /// </summary>
-        private (SplitContainer splitPacket, SplitContainer splitPacketLeft) BuildResultTabs(SplitContainer splitMain)
+        private (SplitContainer splitPacket, SplitContainer splitPacketBottom) BuildResultTabs(SplitContainer splitMain)
         {
             tabResults = new TabControl { Dock = DockStyle.Fill };
 
             var tabProgress = BuildProgressTab();
-            var tabPacket = BuildPacketTab(out var splitPacket, out var splitPacketLeft);
+            var tabPacket = BuildPacketTab(out var splitPacket, out var splitPacketBottom);
             var tabLog = BuildLogTab();
 
             tabResults.TabPages.AddRange(new[] { tabProgress, tabPacket, tabLog });
+            bool packetSplittersInitialized = false;
+            tabResults.SelectedIndexChanged += (s, e) =>
+            {
+                if (!packetSplittersInitialized && tabResults.SelectedTab == tabPacket && splitPacket.Height > 250)
+                {
+                    packetSplittersInitialized = true;
+                    ApplyPacketSplitters(splitPacket, splitPacketBottom);
+                }
+            };
             splitMain.Panel2.Controls.Add(tabResults);
-            return (splitPacket, splitPacketLeft);
+            return (splitPacket, splitPacketBottom);
         }
 
         /// <summary>
@@ -653,35 +644,38 @@ namespace RadiusTest
         }
 
         /// <summary>
-        /// タブ 2: パケット属性ツリー & HEX ダンプ
+        /// タブ 2: パケット属性ツリー & HEX ダンプ (上: 送受信パケット一覧 / 中: RADIUS 属性一覧ツリー / 下: RAW 16進ダンプ)
         /// </summary>
-        private TabPage BuildPacketTab(out SplitContainer splitPacket, out SplitContainer splitPacketLeft)
+        private TabPage BuildPacketTab(out SplitContainer splitPacket, out SplitContainer splitPacketBottom)
         {
             var tabPacket = new TabPage { Text = "パケット属性 & HEX" };
-            splitPacket = new SplitContainer
-            {
-                Dock = DockStyle.Fill,
-                Orientation = Orientation.Vertical,
-                SplitterWidth = 4
-            };
 
-            // 左側: 送受信パケット一覧 (上) と RADIUS 属性一覧ツリー (下) を可動分割するスプリッター
-            splitPacketLeft = new SplitContainer
+            // 上段 (送受信パケット一覧) と 中・下段 を上下に分割するスプリッター
+            splitPacket = new SplitContainer
             {
                 Dock = DockStyle.Fill,
                 Orientation = Orientation.Horizontal,
                 SplitterWidth = 4
             };
 
+            // 中段 (RADIUS 属性一覧ツリー) と 下段 (RAW 16進ダンプ) を上下に分割するスプリッター
+            splitPacketBottom = new SplitContainer
+            {
+                Dock = DockStyle.Fill,
+                Orientation = Orientation.Horizontal,
+                SplitterWidth = 4
+            };
+
+            // 1. 上段: 送受信パケット一覧
             var lblPktList = new Label { Text = "送受信パケット一覧:", Dock = DockStyle.Top, Height = 20, TextAlign = ContentAlignment.BottomLeft };
             lbPackets = new ListBox { Dock = DockStyle.Fill };
-            splitPacketLeft.Panel1.Controls.Add(lbPackets);
-            splitPacketLeft.Panel1.Controls.Add(lblPktList);
+            splitPacket.Panel1.Controls.Add(lbPackets);
+            splitPacket.Panel1.Controls.Add(lblPktList);
 
+            // 2. 中段: 選択パケット情報 + RADIUS 属性一覧ツリー
             var lblPktTree = new Label { Text = "RADIUS 属性一覧ツリー:", Dock = DockStyle.Top, Height = 20, TextAlign = ContentAlignment.BottomLeft };
-            tvPacket = new TreeView { Dock = DockStyle.Fill };
+            tvPacket = new TreeView { Dock = DockStyle.Fill, HideSelection = false };
 
-            // 選択パケットの向きと詳細メッセージを表示する情報パネル（送受信パケット一覧と RADIUS 属性一覧ツリーの間に配置）
             var pnlPktMeta = new Panel
             {
                 Dock = DockStyle.Top,
@@ -696,11 +690,11 @@ namespace RadiusTest
             lblPktDetailVal = new Label { Text = "-", Location = new Point(96, 22), AutoSize = true, ForeColor = Color.FromArgb(30, 30, 30) };
             pnlPktMeta.Controls.AddRange(new Control[] { lblFlowHdr, lblPktFlowVal, lblDetailHdr, lblPktDetailVal });
 
-            splitPacketLeft.Panel2.Controls.Add(tvPacket);
-            splitPacketLeft.Panel2.Controls.Add(lblPktTree);
-            splitPacketLeft.Panel2.Controls.Add(pnlPktMeta);
+            splitPacketBottom.Panel1.Controls.Add(tvPacket);
+            splitPacketBottom.Panel1.Controls.Add(lblPktTree);
+            splitPacketBottom.Panel1.Controls.Add(pnlPktMeta);
 
-            var pnlPacketRight = new Panel { Dock = DockStyle.Fill };
+            // 3. 下段: RAW 16進ダンプ (HEX Preview)
             var lblHex = new Label { Text = "RAW 16進ダンプ (HEX Preview):", Dock = DockStyle.Top, Height = 20, TextAlign = ContentAlignment.BottomLeft };
             rtbHex = new RichTextBox
             {
@@ -710,11 +704,10 @@ namespace RadiusTest
                 BackColor = Color.FromArgb(250, 250, 250),
                 WordWrap = false
             };
-            pnlPacketRight.Controls.Add(rtbHex);
-            pnlPacketRight.Controls.Add(lblHex);
+            splitPacketBottom.Panel2.Controls.Add(rtbHex);
+            splitPacketBottom.Panel2.Controls.Add(lblHex);
 
-            splitPacket.Panel1.Controls.Add(splitPacketLeft);
-            splitPacket.Panel2.Controls.Add(pnlPacketRight);
+            splitPacket.Panel2.Controls.Add(splitPacketBottom);
             tabPacket.Controls.Add(splitPacket);
             return tabPacket;
         }
@@ -739,10 +732,10 @@ namespace RadiusTest
         }
 
         /// <summary>
-        /// フォーム読み込み完了後 (幅が確定してから) にスプリッター幅と最小サイズを設定します。
-        /// ※ 初期化子内で指定すると、幅未確定のため InvalidOperationException になるため Load 後に適用。
+        /// フォーム読み込み完了後 (幅・高さが確定してから) にスプリッター位置と最小サイズを設定します。
+        /// ※ 初期化子内で指定すると、サイズ未確定のため InvalidOperationException になるため Load 後に適用。
         /// </summary>
-        private void ConfigureSplitters(SplitContainer splitMain, SplitContainer splitPacket, SplitContainer splitPacketLeft)
+        private void ConfigureSplitters(SplitContainer splitMain, SplitContainer splitPacket, SplitContainer splitPacketBottom)
         {
             try
             {
@@ -753,17 +746,28 @@ namespace RadiusTest
                 splitMain.Panel1MinSize = LeftPanelMinWidth;
                 splitMain.Panel2MinSize = RightPanelMinWidth;
 
-                if (splitPacket.Width > 300)
+                ApplyPacketSplitters(splitPacket, splitPacketBottom);
+            }
+            catch { }
+        }
+
+        private static void ApplyPacketSplitters(SplitContainer splitPacket, SplitContainer splitPacketBottom)
+        {
+            try
+            {
+                splitPacket.Panel1MinSize = 60;
+                splitPacket.Panel2MinSize = 160;
+                if (splitPacket.Height > 250)
                 {
-                    splitPacket.SplitterDistance = Math.Min(340, Math.Max(150, splitPacket.Width / 2));
+                    splitPacket.SplitterDistance = Math.Min(130, Math.Max(75, splitPacket.Height / 4));
                 }
 
-                if (splitPacketLeft.Height > 200)
+                splitPacketBottom.Panel1MinSize = 90;
+                splitPacketBottom.Panel2MinSize = 80;
+                if (splitPacketBottom.Height > 200)
                 {
-                    splitPacketLeft.SplitterDistance = Math.Min(150, Math.Max(60, splitPacketLeft.Height / 3));
+                    splitPacketBottom.SplitterDistance = Math.Max(140, splitPacketBottom.Height * 55 / 100);
                 }
-                splitPacketLeft.Panel1MinSize = 50;
-                splitPacketLeft.Panel2MinSize = 80;
             }
             catch { }
         }

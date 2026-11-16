@@ -2,8 +2,8 @@
 
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
-using System.Net.Security;
 using System.Threading;
 
 namespace RadiusTest
@@ -15,9 +15,11 @@ namespace RadiusTest
     {
         private readonly Queue<byte[]> _inQueue = new Queue<byte[]>();
         private readonly AutoResetEvent _dataAvailable = new AutoResetEvent(false);
+        private readonly ManualResetEvent _outReady = new ManualResetEvent(false);
         private readonly MemoryStream _outBuffer = new MemoryStream();
         private readonly object _lock = new object();
         private bool _isDisposed;
+        private bool _isWaitingForInput;
         private byte[]? _currentInChunk;
         private int _currentInOffset;
 
@@ -38,14 +40,72 @@ namespace RadiusTest
             }
         }
 
+        private byte[] ExtractOutgoingTlsCore()
+        {
+            if (_outBuffer.Length == 0) return Array.Empty<byte>();
+            byte[] bytes = _outBuffer.ToArray();
+            _outBuffer.SetLength(0);
+            return bytes;
+        }
+
         public byte[] ExtractOutgoingTls()
         {
             lock (_lock)
             {
-                if (_outBuffer.Length == 0) return Array.Empty<byte>();
-                byte[] bytes = _outBuffer.ToArray();
-                _outBuffer.SetLength(0);
-                return bytes;
+                return ExtractOutgoingTlsCore();
+            }
+        }
+
+        public void PrepareForInnerTask()
+        {
+            lock (_lock)
+            {
+                if (_isDisposed) return;
+                _isWaitingForInput = false;
+                try { _outReady.Reset(); } catch { }
+            }
+        }
+
+        public void NotifyCompleted()
+        {
+            lock (_lock)
+            {
+                if (_isDisposed) return;
+                try { _outReady.Set(); } catch { }
+            }
+        }
+
+        /// <summary>
+        /// SslStream または内部 EAP タスクが書き込みを完了して次の Read 待機に入るか、
+        /// タスクが完了するまでイベント駆動で待機し、送信すべき TLS ペイロードを取り出します。
+        /// </summary>
+        public byte[] WaitAndExtractOutgoingTls(Func<bool> isCompleted, int timeoutMs = 1000)
+        {
+            var sw = Stopwatch.StartNew();
+            while (true)
+            {
+                lock (_lock)
+                {
+                    if (_isDisposed || isCompleted() || _isWaitingForInput)
+                    {
+                        return ExtractOutgoingTlsCore();
+                    }
+                }
+
+                int remaining = timeoutMs - (int)sw.ElapsedMilliseconds;
+                if (remaining <= 0)
+                {
+                    return ExtractOutgoingTls();
+                }
+
+                try
+                {
+                    _outReady.WaitOne(Math.Min(remaining, 20));
+                }
+                catch (ObjectDisposedException)
+                {
+                    return Array.Empty<byte>();
+                }
             }
         }
 
@@ -55,6 +115,8 @@ namespace RadiusTest
             lock (_lock)
             {
                 if (_isDisposed) return;
+                _isWaitingForInput = false;
+                try { _outReady.Reset(); } catch { }
                 _inQueue.Enqueue(tlsBytes);
                 try { _dataAvailable.Set(); } catch { }
             }
@@ -72,6 +134,7 @@ namespace RadiusTest
                     if (_isDisposed) return 0;
                     if (_currentInChunk != null && _currentInOffset < _currentInChunk.Length)
                     {
+                        _isWaitingForInput = false;
                         int toCopy = Math.Min(count, _currentInChunk.Length - _currentInOffset);
                         Buffer.BlockCopy(_currentInChunk, _currentInOffset, buffer, offset, toCopy);
                         _currentInOffset += toCopy;
@@ -80,10 +143,14 @@ namespace RadiusTest
 
                     if (_inQueue.Count > 0)
                     {
+                        _isWaitingForInput = false;
                         _currentInChunk = _inQueue.Dequeue();
                         _currentInOffset = 0;
                         continue;
                     }
+
+                    _isWaitingForInput = true;
+                    try { _outReady.Set(); } catch { }
                 }
 
                 bool signaled;
@@ -113,9 +180,15 @@ namespace RadiusTest
         {
             if (disposing)
             {
-                _isDisposed = true;
-                try { _dataAvailable.Set(); } catch { }
+                lock (_lock)
+                {
+                    _isDisposed = true;
+                    try { _dataAvailable.Set(); } catch { }
+                    try { _outReady.Set(); } catch { }
+                }
                 _outBuffer.Dispose();
+                _dataAvailable.Dispose();
+                _outReady.Dispose();
             }
             base.Dispose(disposing);
         }

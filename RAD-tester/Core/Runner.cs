@@ -21,6 +21,20 @@ namespace RadiusTest
         private static byte[]? _lastMsPeerChallenge;
         private static byte[]? _lastMsNtResponse;
 
+        // ローカル IP 検索結果のキャッシュ (EAP 往復ごとの NetworkInterface 再走査を防止)
+        private static IPAddress? _cachedLocalIpv4;
+        private static bool _localIpv4Searched;
+        private static IPAddress? _cachedLocalIpv6;
+        private static bool _localIpv6Searched;
+
+        private static void ResetLocalIpCache()
+        {
+            _cachedLocalIpv4 = null;
+            _localIpv4Searched = false;
+            _cachedLocalIpv6 = null;
+            _localIpv6Searched = false;
+        }
+
         public static void AddExtra(RadiusPacket p, string spec, bool isHex)
         {
             int eq = spec.IndexOf('=');
@@ -47,20 +61,32 @@ namespace RadiusTest
             }
             else
             {
-                if (IPAddress.TryParse(val, out var ip)) bytes = ip.GetAddressBytes();
+                if (IPAddress.TryParse(val, out var ip))
+                {
+                    bytes = ip.GetAddressBytes();
+                }
                 else if (uint.TryParse(val, out uint n))
-                    bytes = new byte[] { (byte)(n >> 24), (byte)(n >> 16), (byte)(n >> 8), (byte)n };
+                {
+                    p.Attrs.Add(RadiusAttr.FromUInt32(type.Value, n));
+                    return;
+                }
                 else
+                {
                     bytes = Encoding.UTF8.GetBytes(val);
+                }
             }
             p.Attrs.Add(new RadiusAttr(type.Value, bytes));
         }
 
         /// <summary>
-        /// 有効なネットワークインターフェースから指定されたファミリの非ループバック IP を検索します。
+        /// 有効なネットワークインターフェースから指定されたファミリの非ループバック IP を検索します（実行中はキャッシュを利用）。
         /// </summary>
         public static IPAddress? FindLocalIp(AddressFamily family)
         {
+            if (family == AddressFamily.InterNetwork && _localIpv4Searched) return _cachedLocalIpv4;
+            if (family == AddressFamily.InterNetworkV6 && _localIpv6Searched) return _cachedLocalIpv6;
+
+            IPAddress? found = null;
             try
             {
                 foreach (var ni in System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces())
@@ -72,13 +98,26 @@ namespace RadiusTest
                         if (ip.Address.AddressFamily == family && !IPAddress.IsLoopback(ip.Address))
                         {
                             if (family == AddressFamily.InterNetworkV6 && ip.Address.IsIPv6LinkLocal) continue;
-                            return ip.Address;
+                            found = ip.Address;
+                            break;
                         }
                     }
+                    if (found != null) break;
                 }
             }
             catch { }
-            return null;
+
+            if (family == AddressFamily.InterNetwork)
+            {
+                _cachedLocalIpv4 = found;
+                _localIpv4Searched = true;
+            }
+            else if (family == AddressFamily.InterNetworkV6)
+            {
+                _cachedLocalIpv6 = found;
+                _localIpv6Searched = true;
+            }
+            return found;
         }
 
         /// <summary>
@@ -112,7 +151,7 @@ namespace RadiusTest
             else if (!string.IsNullOrWhiteSpace(nasIpStr) && string.IsNullOrWhiteSpace(nasIpv6Str))
             {
                 string clean = nasIpStr.Trim();
-                if (clean.StartsWith("[") && clean.EndsWith("]")) clean = clean.Substring(1, clean.Length - 2);
+                if (clean.StartsWith('[') && clean.EndsWith(']')) clean = clean[1..^1];
                 if (IPAddress.TryParse(clean, out var parsed) && parsed.AddressFamily == AddressFamily.InterNetworkV6)
                 {
                     nasIpv6Str = clean;
@@ -131,17 +170,17 @@ namespace RadiusTest
                     if (nasIpStr.Equals("auto", StringComparison.OrdinalIgnoreCase))
                     {
                         var ip = isLocalV4 ? autoLocalIp : FindLocalIp(AddressFamily.InterNetwork);
-                        if (ip != null) req.Attrs.Add(new RadiusAttr(4, ip.GetAddressBytes()));
+                        if (ip != null) req.Attrs.Add(new RadiusAttr(RadiusAttrType.NasIpAddress, ip.GetAddressBytes()));
                     }
                     else if (IPAddress.TryParse(nasIpStr, out var ip) && ip.AddressFamily == AddressFamily.InterNetwork)
                     {
-                        req.Attrs.Add(new RadiusAttr(4, ip.GetAddressBytes()));
+                        req.Attrs.Add(new RadiusAttr(RadiusAttrType.NasIpAddress, ip.GetAddressBytes()));
                     }
                 }
             }
             else if (isLocalV4)
             {
-                req.Attrs.Add(new RadiusAttr(4, autoLocalIp!.GetAddressBytes()));
+                req.Attrs.Add(new RadiusAttr(RadiusAttrType.NasIpAddress, autoLocalIp!.GetAddressBytes()));
             }
 
             // 2. NAS-IPv6-Address (Type 95: IPv6)
@@ -152,45 +191,72 @@ namespace RadiusTest
                     if (nasIpv6Str.Equals("auto", StringComparison.OrdinalIgnoreCase))
                     {
                         var ip = isLocalV6 ? autoLocalIp : FindLocalIp(AddressFamily.InterNetworkV6);
-                        if (ip != null) req.Attrs.Add(new RadiusAttr(95, ip.GetAddressBytes()));
+                        if (ip != null) req.Attrs.Add(new RadiusAttr(RadiusAttrType.NasIpv6Address, ip.GetAddressBytes()));
                     }
                     else
                     {
                         string clean = nasIpv6Str.Trim();
-                        if (clean.StartsWith("[") && clean.EndsWith("]")) clean = clean.Substring(1, clean.Length - 2);
+                        if (clean.StartsWith('[') && clean.EndsWith(']')) clean = clean[1..^1];
                         if (IPAddress.TryParse(clean, out var ip) && ip.AddressFamily == AddressFamily.InterNetworkV6)
                         {
-                            req.Attrs.Add(new RadiusAttr(95, ip.GetAddressBytes()));
+                            req.Attrs.Add(new RadiusAttr(RadiusAttrType.NasIpv6Address, ip.GetAddressBytes()));
                         }
                     }
                 }
             }
             else if (isLocalV6)
             {
-                req.Attrs.Add(new RadiusAttr(95, autoLocalIp!.GetAddressBytes()));
+                req.Attrs.Add(new RadiusAttr(RadiusAttrType.NasIpv6Address, autoLocalIp!.GetAddressBytes()));
             }
         }
 
-        public static void AddNasIpAttr(RadiusPacket req, string? nasIpStr, IPAddress? autoLocalIp = null)
-            => AddNasIpAttr(req, nasIpStr, null, autoLocalIp);
+        /// <summary>
+        /// 標準 NAS 属性 (NAS-IP, NAS-Identifier, Calling/Called, NAS-Port-Type/Id, Service-Type, NAS-Port)、
+        /// Message-Authenticator (Type 80)、および任意追加属性 (-attr / -attrhex) を一括付与します。
+        /// </summary>
+        public static void AddStandardNasAndExtraAttrs(RadiusPacket p, Options o, IPAddress? localIp, bool forceMsgAuth = false)
+        {
+            AddNasIpAttr(p, o.NasIp, o.NasIpv6, localIp);
+            if (o.NasId != null) p.Attrs.Add(new RadiusAttr(RadiusAttrType.NasIdentifier, Encoding.UTF8.GetBytes(o.NasId)));
+            if (o.Calling != null) p.Attrs.Add(new RadiusAttr(RadiusAttrType.CallingStationId, Encoding.UTF8.GetBytes(o.Calling)));
+            if (o.Called != null) p.Attrs.Add(new RadiusAttr(RadiusAttrType.CalledStationId, Encoding.UTF8.GetBytes(o.Called)));
+            if (o.NasPortType.HasValue)
+            {
+                p.Attrs.Add(RadiusAttr.FromUInt32(RadiusAttrType.NasPortType, (uint)o.NasPortType.Value));
+            }
+            if (o.NasPortId != null) p.Attrs.Add(new RadiusAttr(RadiusAttrType.NasPortId, Encoding.UTF8.GetBytes(o.NasPortId)));
+            if (o.ServiceType >= 0)
+            {
+                p.Attrs.Add(RadiusAttr.FromUInt32(RadiusAttrType.ServiceType, (uint)o.ServiceType));
+            }
+            if (o.NasPort.HasValue)
+            {
+                p.Attrs.Add(RadiusAttr.FromUInt32(RadiusAttrType.NasPort, (uint)o.NasPort.Value));
+            }
+
+            if (forceMsgAuth || o.MsgAuth) p.Attrs.Add(new RadiusAttr(RadiusAttrType.MessageAuthenticator, new byte[16]));
+
+            foreach (string a in o.Attrs) AddExtra(p, a, false);
+            foreach (string a in o.AttrsHex) AddExtra(p, a, true);
+        }
 
         private static RadiusPacket BuildRequest(byte id, byte[] auth, byte[] secret, byte[]? state = null, string? promptResp = null, IPAddress? localIp = null)
         {
             var p = new RadiusPacket
             {
-                Code = (byte)(O.StatusServer ? 12 : 1),
+                Code = O.StatusServer ? RadiusCode.StatusServer : RadiusCode.AccessRequest,
                 Identifier = id,
                 Authenticator = auth
             };
 
             if (O.StatusServer)
             {
-                p.Attrs.Add(new RadiusAttr(80, new byte[16]));
+                p.Attrs.Add(new RadiusAttr(RadiusAttrType.MessageAuthenticator, new byte[16]));
                 AddNasIpAttr(p, O.NasIp, O.NasIpv6, localIp);
                 return p;
             }
 
-            p.Attrs.Add(new RadiusAttr(1, Encoding.UTF8.GetBytes(O.User!)));
+            p.Attrs.Add(new RadiusAttr(RadiusAttrType.UserName, Encoding.UTF8.GetBytes(O.User!)));
 
             string effectivePass = promptResp ?? O.Pass ?? "";
 
@@ -202,31 +268,19 @@ namespace RadiusTest
                 RandomNumberGenerator.Fill(chapChallenge);
                 byte[] chapPassword = Crypto.GenerateChapPassword(id, effectivePass, chapChallenge);
 
-                p.Attrs.Add(new RadiusAttr(60, chapChallenge));
-                p.Attrs.Add(new RadiusAttr(3, chapPassword));
+                p.Attrs.Add(new RadiusAttr(RadiusAttrType.ChapChallenge, chapChallenge));
+                p.Attrs.Add(new RadiusAttr(RadiusAttrType.ChapPassword, chapPassword));
             }
             else if (O.AuthMethod == "mschapv2")
             {
                 // RFC 2548 / RFC 2759: MS-CHAP-Challenge (311/11) + MS-CHAP2-Response (311/25)
-                byte[] authChallenge = new byte[16];
-                RandomNumberGenerator.Fill(authChallenge);
-                byte[] peerChallenge = new byte[16];
-                RandomNumberGenerator.Fill(peerChallenge);
+                var ms = Crypto.CreateMsChap2Exchange(id, O.User!, effectivePass);
+                _lastMsAuthChallenge = ms.AuthChallenge;
+                _lastMsPeerChallenge = ms.PeerChallenge;
+                _lastMsNtResponse = ms.NtResponse;
 
-                byte[] ntResponse = Crypto.GenerateMsChap2Response(O.User!, effectivePass, authChallenge, peerChallenge);
-
-                _lastMsAuthChallenge = authChallenge;
-                _lastMsPeerChallenge = peerChallenge;
-                _lastMsNtResponse = ntResponse;
-
-                byte[] msChap2Resp = new byte[50];
-                msChap2Resp[0] = id;       // Ident
-                msChap2Resp[1] = 0;        // Flags
-                Buffer.BlockCopy(peerChallenge, 0, msChap2Resp, 2, 16);
-                Buffer.BlockCopy(ntResponse, 0, msChap2Resp, 26, 24);
-
-                p.Attrs.Add(RadiusAttr.CreateVsa(311, 11, authChallenge));
-                p.Attrs.Add(RadiusAttr.CreateVsa(311, 25, msChap2Resp));
+                p.Attrs.Add(RadiusAttr.CreateVsa(VendorId.Microsoft, MsVsaSubType.MsChapChallenge, ms.AuthChallenge));
+                p.Attrs.Add(RadiusAttr.CreateVsa(VendorId.Microsoft, MsVsaSubType.MsChap2Response, ms.MsChap2ResponsePayload));
             }
             else
             {
@@ -234,166 +288,206 @@ namespace RadiusTest
                 if (promptResp != null || O.Pass != null)
                 {
                     byte[] enc = Crypto.EncryptPassword(effectivePass, auth, secret);
-                    p.Attrs.Add(new RadiusAttr(2, enc));
+                    p.Attrs.Add(new RadiusAttr(RadiusAttrType.UserPassword, enc));
                 }
             }
 
-            if (state != null) p.Attrs.Add(new RadiusAttr(24, state));
+            if (state != null) p.Attrs.Add(new RadiusAttr(RadiusAttrType.State, state));
 
-            AddNasIpAttr(p, O.NasIp, O.NasIpv6, localIp);
-            if (O.NasId != null) p.Attrs.Add(new RadiusAttr(32, Encoding.UTF8.GetBytes(O.NasId)));
-            if (O.Calling != null) p.Attrs.Add(new RadiusAttr(31, Encoding.UTF8.GetBytes(O.Calling)));
-            if (O.Called != null) p.Attrs.Add(new RadiusAttr(30, Encoding.UTF8.GetBytes(O.Called)));
-            if (O.NasPortType.HasValue)
-            {
-                uint pt = (uint)O.NasPortType.Value;
-                p.Attrs.Add(new RadiusAttr(61, new byte[] { (byte)(pt >> 24), (byte)(pt >> 16), (byte)(pt >> 8), (byte)pt }));
-            }
-            if (O.NasPortId != null) p.Attrs.Add(new RadiusAttr(87, Encoding.UTF8.GetBytes(O.NasPortId)));
-            if (O.ServiceType >= 0)
-            {
-                uint st = (uint)O.ServiceType;
-                p.Attrs.Add(new RadiusAttr(6, new byte[] { 0, 0, 0, (byte)st }));
-            }
-            if (O.NasPort.HasValue)
-            {
-                uint np = (uint)O.NasPort.Value;
-                p.Attrs.Add(new RadiusAttr(5, new byte[] { (byte)(np >> 24), (byte)(np >> 16), (byte)(np >> 8), (byte)np }));
-            }
-
-            if (O.MsgAuth) p.Attrs.Add(new RadiusAttr(80, new byte[16]));
-
-            foreach (string a in O.Attrs) AddExtra(p, a, false);
-            foreach (string a in O.AttrsHex) AddExtra(p, a, true);
+            AddStandardNasAndExtraAttrs(p, O, localIp, forceMsgAuth: false);
 
             return p;
+        }
+
+        /// <summary>
+        /// RADIUS リクエストパケットをエンコードし、リトライ制御付きで送受信・パース・署名検証までを一貫して実行します。
+        /// </summary>
+        public static (RadiusPacket? Packet, int ErrorCode) SendAndReceivePacket(
+            ITransport t,
+            RadiusPacket req,
+            byte[] secret,
+            Options o,
+            string sendLabel,
+            string sendFlow,
+            string defaultRecvFlow,
+            string? buildDesc = null,
+            bool logWaiting = false,
+            string verifyFlow = "",
+            bool useAuthenticatorFlowOnFinalResponse = false,
+            bool requireMessageAuth = false)
+        {
+            byte[] rawReq = req.Encode(secret);
+            if (buildDesc != null)
+            {
+                Progress.Log("BUILD", PState.Ok, $"{buildDesc} id={req.Identifier} 属性数={req.Attrs.Count} パケット長={rawReq.Length} バイト", sendFlow);
+            }
+            if (!o.Brief) Printer.PrintPacket(req, $"[{sendFlow}] 送信 {sendLabel}", !o.NoHex);
+
+            int maxAttempts = o.RadSec ? 1 : 1 + o.Retries;
+            byte[]? rawResp = null;
+            var sw = Stopwatch.StartNew();
+
+            for (int attempt = 1; attempt <= maxAttempts; attempt++)
+            {
+                Progress.Log("SEND", PState.Ok, $"{rawReq.Length} バイト送信 (試行 {attempt}/{maxAttempts})", sendFlow);
+                t.Send(rawReq);
+
+                if (logWaiting)
+                {
+                    Progress.Log("RECV", PState.Info, $"応答待機 (タイムアウト {o.Timeout}秒)", defaultRecvFlow);
+                }
+
+                sw.Restart();
+                rawResp = t.Receive(o.Timeout * 1000);
+                sw.Stop();
+                if (rawResp != null) break;
+
+                if (attempt < maxAttempts)
+                {
+                    Progress.Log("RECV", PState.Warn, $"タイムアウト ({o.Timeout}秒)、再送", defaultRecvFlow);
+                }
+            }
+
+            if (rawResp == null)
+            {
+                Progress.Log("RECV", PState.Fail, $"サーバーから応答がありませんでした ({maxAttempts} 回試行)", defaultRecvFlow);
+                return (null, 3);
+            }
+
+            RadiusPacket resp;
+            try
+            {
+                resp = RadiusPacket.Parse(rawResp, 0, rawResp.Length);
+            }
+            catch (Exception ex)
+            {
+                Progress.Log("RECV", PState.Fail, $"不正な応答パケットを受信しました: {ex.Message}", defaultRecvFlow);
+                return (null, 5);
+            }
+
+            long rtt = sw.ElapsedMilliseconds;
+            string recvFlow = useAuthenticatorFlowOnFinalResponse &&
+                              (resp.Code == RadiusCode.AccessAccept || resp.Code == RadiusCode.AccessReject)
+                ? "Authenticator <-- RADIUS"
+                : defaultRecvFlow;
+
+            Progress.Log("RECV", PState.Ok, $"{Dict.CodeName(resp.Code)} (コード {resp.Code}) id={resp.Identifier}, {rawResp.Length} バイト, RTT {rtt} ms", recvFlow);
+
+            if (!o.Brief) Printer.PrintPacket(resp, $"[{recvFlow}] 受信 {Dict.CodeName(resp.Code)}", !o.NoHex);
+
+            // レスポンス検証 (接続試験用のため、フォーマットや署名の異常は警告報告して後続の検証へ進む)
+            bool verifyOk = true;
+
+            if (resp.Malformed)
+            {
+                Progress.Log("VERIFY", PState.Warn, "パケットヘッダ長または属性フォーマットに異常があります (Malformed Packet、試験を継続)", verifyFlow);
+                verifyOk = false;
+            }
+            if (resp.Identifier != req.Identifier)
+            {
+                Progress.Log("VERIFY", PState.Warn, $"識別子 (Identifier) 不一致: 送信={req.Identifier}, 受信={resp.Identifier} (試験を継続)", verifyFlow);
+                verifyOk = false;
+            }
+
+            if (!Crypto.VerifyResponseAuth(rawResp, req.Authenticator, secret))
+            {
+                if (o.RadSec)
+                {
+                    Progress.Log("VERIFY", PState.Warn, "Response Authenticator 不一致 (RFC 6614 RadSec: TLS 暗号化により完全性は保護されています)", verifyFlow);
+                }
+                else
+                {
+                    Progress.Log("VERIFY", PState.Warn, "Response Authenticator 検証不一致 (共有シークレット不一致または改ざんの可能性、試験を継続)", verifyFlow);
+                    verifyOk = false;
+                }
+            }
+
+            if (!Crypto.VerifyMessageAuth(rawResp, req.Authenticator, secret, requirePresent: requireMessageAuth))
+            {
+                string msgAuthWarn = requireMessageAuth
+                    ? "Message-Authenticator 検証不一致または属性欠落 (RFC 3579 / BlastRADIUS 対策、試験を継続)"
+                    : "Message-Authenticator 検証不一致 (試験を継続)";
+                Progress.Log("VERIFY", PState.Warn, msgAuthWarn, verifyFlow);
+                verifyOk = false;
+            }
+
+            if (verifyOk)
+            {
+                Progress.Log("VERIFY", PState.Ok, "パケット長/ID 正常, Response Authenticator 正常, Message-Authenticator 正常", verifyFlow);
+            }
+
+            return (resp, 0);
         }
 
         private static int RunAuth(ITransport t, byte[] secret)
         {
             byte id = (byte)RandomNumberGenerator.GetInt32(0, 256);
-            byte[] reqAuth = new byte[16];
-            RandomNumberGenerator.Fill(reqAuth);
 
             byte[]? state = null;
             string? promptResponse = null;
 
             for (int round = 1; round <= 8; round++)
             {
+                // RFC 2865 Section 3 / RFC 5080: 各 Access-Request ごとに毎回新しい乱数 Authenticator を生成する
+                // (同一 Authenticator の再利用は PAP パスワードの XOR キーストリーム漏洩やリプレイ脆弱性の原因となる)
+                byte[] reqAuth = new byte[16];
+                RandomNumberGenerator.Fill(reqAuth);
+
                 var req = BuildRequest(id, reqAuth, secret, state, promptResponse, t.LocalEndPoint?.Address);
-                byte[] rawReq = req.Encode(secret);
 
                 string methodTag = O.StatusServer ? "" : $" [{O.AuthMethod.ToUpperInvariant()}]";
                 string reqDesc = O.StatusServer ? "Status-Server" : (round == 1 ? $"Access-Request{methodTag}" : $"Access-Request{methodTag} (ラウンド {round})");
                 string sendFlow = O.StatusServer ? "Supplicant --> RADIUS" : "Authenticator --> RADIUS";
                 string recvFlow = O.StatusServer ? "Supplicant <-- RADIUS" : "Authenticator <-- RADIUS";
 
-                Progress.Log("BUILD", PState.Ok, $"{reqDesc} id={id} 属性数={req.Attrs.Count} パケット長={rawReq.Length} バイト", sendFlow);
+                var (resp, errCode) = SendAndReceivePacket(
+                    t, req, secret, O,
+                    sendLabel: reqDesc,
+                    sendFlow: sendFlow,
+                    defaultRecvFlow: recvFlow,
+                    buildDesc: reqDesc,
+                    logWaiting: true);
 
-                if (!O.Brief) Printer.PrintPacket(req, $"[{sendFlow}] 送信 {reqDesc}", !O.NoHex);
+                if (resp == null) return errCode;
 
-                int maxAttempts = O.RadSec ? 1 : 1 + O.Retries;
-                byte[]? rawResp = null;
-                var sw = Stopwatch.StartNew();
-
-                for (int attempt = 1; attempt <= maxAttempts; attempt++)
-                {
-                    Progress.Log("SEND", PState.Ok, $"{rawReq.Length} バイト送信 (試行 {attempt}/{maxAttempts})", sendFlow);
-                    t.Send(rawReq);
-
-                    Progress.Log("RECV", PState.Info, $"応答待機 (タイムアウト {O.Timeout}秒)", recvFlow);
-                    sw.Restart();
-                    rawResp = t.Receive(O.Timeout * 1000);
-                    sw.Stop();
-                    if (rawResp != null) break;
-
-                    if (attempt < maxAttempts)
-                        Progress.Log("RECV", PState.Warn, $"タイムアウト ({O.Timeout}秒)、再送", recvFlow);
-                }
-
-                if (rawResp == null)
-                {
-                    Progress.Log("RECV", PState.Fail, $"サーバーから応答がありませんでした ({maxAttempts} 回試行)", recvFlow);
-                    return 3;
-                }
-
-                RadiusPacket resp;
-                try { resp = RadiusPacket.Parse(rawResp, 0, rawResp.Length); }
-                catch (Exception ex)
-                {
-                    Progress.Log("RECV", PState.Fail, $"不正な応答パケットを受信しました: {ex.Message}", recvFlow);
-                    return 5;
-                }
-
-                long rtt = sw.ElapsedMilliseconds;
-                Progress.Log("RECV", PState.Ok, $"{Dict.CodeName(resp.Code)} (コード {resp.Code}) id={resp.Identifier}, {rawResp.Length} バイト, RTT {rtt} ms", recvFlow);
-
-                if (!O.Brief) Printer.PrintPacket(resp, $"[{recvFlow}] 受信 {Dict.CodeName(resp.Code)}", !O.NoHex);
-
-                // レスポンス検証 (接続試験用のため、異常値は警告報告してできる限り継続)
-                bool verifyOk = true;
-                if (resp.Malformed)
-                {
-                    Progress.Log("VERIFY", PState.Warn, "パケットヘッダ長または属性フォーマットに異常があります (Malformed Packet、試験を継続)");
-                    verifyOk = false;
-                }
-                if (resp.Identifier != id)
-                {
-                    Progress.Log("VERIFY", PState.Warn, $"識別子 (Identifier) 不一致: 送信={id}, 受信={resp.Identifier} (試験を継続)");
-                    verifyOk = false;
-                }
-
-                bool authOk = Crypto.VerifyResponseAuth(rawResp, reqAuth, secret);
-                bool msgAuthOk = Crypto.VerifyMessageAuth(rawResp, reqAuth, secret);
-
-                if (!authOk)
-                {
-                    if (O.RadSec)
-                        Progress.Log("VERIFY", PState.Warn, "Response Authenticator 不一致 (RFC 6614 RadSec: TLS 暗号化により完全性は保護されています)");
-                    else
-                    {
-                        Progress.Log("VERIFY", PState.Warn, "Response Authenticator 検証不一致 (共有シークレット不一致または改ざんの可能性、試験を継続)");
-                        verifyOk = false;
-                    }
-                }
-                if (!msgAuthOk)
-                {
-                    Progress.Log("VERIFY", PState.Warn, "Message-Authenticator 検証不一致 (試験を継続)");
-                    verifyOk = false;
-                }
-
-                if (verifyOk)
-                {
-                    Progress.Log("VERIFY", PState.Ok, "パケット長/ID 正常, Response Authenticator 正常, Message-Authenticator 正常");
-                }
-
-                // 結果判定 (RFC 2865: 複数の Reply-Message がある場合は改行で結合)
+                // 結果判定 (RFC 2865: 複数の Reply-Message がある場合は結合、制御文字・エスケープシーケンスは無害化)
                 var replyMsgs = new System.Collections.Generic.List<string>();
                 foreach (var a in resp.Attrs)
                 {
-                    if (a.Type == 18 && a.Value.Length > 0)
-                        replyMsgs.Add(Encoding.UTF8.GetString(a.Value));
+                    if (a.Type == RadiusAttrType.ReplyMessage && a.Value.Length > 0)
+                        replyMsgs.Add(Printer.SanitizeControlChars(Encoding.UTF8.GetString(a.Value)));
                 }
                 string replyNote = replyMsgs.Count > 0 ? $" (Reply-Message: \"{string.Join(" / ", replyMsgs)}\")" : "";
 
                 // MS-CHAPv2 の相互認証検証
                 if (O.AuthMethod == "mschapv2" && _lastMsAuthChallenge != null && _lastMsPeerChallenge != null && _lastMsNtResponse != null)
                 {
-                    var msSuccess = resp.GetMsVsa(26); // MS-CHAP2-Success
+                    var msSuccess = resp.GetMsVsa(MsVsaSubType.MsChap2Success);
                     if (msSuccess.HasValue)
                     {
                         string succStr = Encoding.ASCII.GetString(msSuccess.Value.SubData);
                         string expectedAuth = Crypto.GenerateAuthenticatorResponse(O.Pass!, _lastMsNtResponse, _lastMsPeerChallenge, _lastMsAuthChallenge, O.User!);
-                        if (succStr.IndexOf(expectedAuth, StringComparison.OrdinalIgnoreCase) >= 0)
+                        if (Crypto.VerifyMsChap2SuccessString(succStr, expectedAuth))
                             Progress.Info("VERIFY", $"MS-CHAPv2 相互認証成功（サーバー署名一致: S={expectedAuth}）");
                         else
-                            Progress.Log("VERIFY", PState.Warn, $"MS-CHAPv2 サーバー認証不一致: 受信=\"{succStr}\", 期待値=\"S={expectedAuth}\"");
+                        {
+                            Progress.Log("VERIFY", PState.Fail, $"MS-CHAPv2 サーバー相互認証不一致 (偽サーバーの可能性): 受信=\"{Printer.SanitizeControlChars(succStr)}\", 期待値=\"S={expectedAuth}\"");
+                            if (resp.Code == RadiusCode.AccessAccept)
+                            {
+                                Progress.Log("RESULT", PState.Fail, "MS-CHAPv2 相互認証 (RFC 2759) に失敗したため Access-Accept を拒否しました。", recvFlow);
+                                return 1;
+                            }
+                        }
+                    }
+                    else if (resp.Code == RadiusCode.AccessAccept)
+                    {
+                        Progress.Log("VERIFY", PState.Warn, "MS-CHAPv2 Access-Accept に MS-CHAP2-Success (VSA 311/26) が含まれていません (相互認証未実施)");
                     }
 
-                    var msError = resp.GetMsVsa(2); // MS-CHAP-Error
+                    var msError = resp.GetMsVsa(MsVsaSubType.MsChapError);
                     if (msError.HasValue)
                     {
-                        string errStr = Encoding.ASCII.GetString(msError.Value.SubData);
+                        string errStr = Printer.SanitizeControlChars(Encoding.ASCII.GetString(msError.Value.SubData));
                         string errNote = errStr.IndexOf("E=691", StringComparison.OrdinalIgnoreCase) >= 0
                             ? " [E=691: 認証失敗（パスワード誤りまたはユーザーが存在しません）]"
                             : "";
@@ -403,14 +497,14 @@ namespace RadiusTest
 
                 switch (resp.Code)
                 {
-                    case 2: // Access-Accept
+                    case RadiusCode.AccessAccept:
                         Progress.Log("RESULT", PState.Ok, O.StatusServer ? "サーバー生存確認成功: Access-Accept" : $"認証成功: Access-Accept{replyNote}", recvFlow);
                         return 0;
-                    case 3: // Access-Reject
+                    case RadiusCode.AccessReject:
                         Progress.Log("RESULT", PState.Fail, $"認証拒否: Access-Reject{replyNote}", recvFlow);
                         return 1;
-                    case 11: // Access-Challenge
-                        state = resp.Get(24);
+                    case RadiusCode.AccessChallenge:
+                        state = resp.Get(RadiusAttrType.State);
                         Progress.Log("RESULT", PState.Warn, $"Access-Challenge 受信 (ラウンド {round}){replyNote}", recvFlow);
                         if (Out.PromptFunc != null)
                         {
@@ -442,6 +536,28 @@ namespace RadiusTest
             return 4;
         }
 
+        private static IPAddress ResolveServerAddress(string serverHost)
+        {
+            if (IPAddress.TryParse(serverHost, out var parsed)) return parsed;
+
+            var addrs = Dns.GetHostAddresses(serverHost);
+            if (O.Ipv6)
+            {
+                return Array.Find(addrs, a => a.AddressFamily == AddressFamily.InterNetworkV6)
+                    ?? throw new InvalidOperationException($"ホスト '{serverHost}' の IPv6 (AAAA) アドレスが見つかりませんでした。");
+            }
+            if (O.Ipv4)
+            {
+                return Array.Find(addrs, a => a.AddressFamily == AddressFamily.InterNetwork)
+                    ?? throw new InvalidOperationException($"ホスト '{serverHost}' の IPv4 (A) アドレスが見つかりませんでした。");
+            }
+
+            // デフォルト: IPv4 を優先、存在しなければ IPv6
+            return Array.Find(addrs, a => a.AddressFamily == AddressFamily.InterNetwork)
+                ?? Array.Find(addrs, a => a.AddressFamily == AddressFamily.InterNetworkV6)
+                ?? (addrs.Length > 0 ? addrs[0] : throw new InvalidOperationException("ホストのアドレスを取得できませんでした。"));
+        }
+
         private static int RunInner()
         {
             string modeDesc = O.RadSec ? "RadSec(TLS)" : "RADIUS/UDP";
@@ -466,42 +582,14 @@ namespace RadiusTest
             else
             {
                 Progress.Skip("TLS", "未使用 (プレーン RADIUS/UDP)");
-                t = new UdpTransport(O);
+                t = new UdpTransport();
             }
 
             // 名前解決
-            IPAddress? ip = null;
+            IPAddress ip;
             try
             {
-                if (IPAddress.TryParse(O.Server, out var parsed))
-                {
-                    ip = parsed;
-                }
-                else
-                {
-                    var addrs = Dns.GetHostAddresses(O.Server!);
-                    if (O.Ipv6)
-                    {
-                        foreach (var a in addrs) if (a.AddressFamily == AddressFamily.InterNetworkV6) { ip = a; break; }
-                        if (ip == null) throw new InvalidOperationException($"ホスト '{O.Server}' の IPv6 (AAAA) アドレスが見つかりませんでした。");
-                    }
-                    else if (O.Ipv4)
-                    {
-                        foreach (var a in addrs) if (a.AddressFamily == AddressFamily.InterNetwork) { ip = a; break; }
-                        if (ip == null) throw new InvalidOperationException($"ホスト '{O.Server}' の IPv4 (A) アドレスが見つかりませんでした。");
-                    }
-                    else
-                    {
-                        // デフォルト: IPv4 を優先、存在しなければ IPv6
-                        foreach (var a in addrs) if (a.AddressFamily == AddressFamily.InterNetwork) { ip = a; break; }
-                        if (ip == null)
-                        {
-                            foreach (var a in addrs) if (a.AddressFamily == AddressFamily.InterNetworkV6) { ip = a; break; }
-                        }
-                    }
-                    if (ip == null && addrs.Length > 0) ip = addrs[0];
-                }
-                if (ip == null) throw new InvalidOperationException("ホストのアドレスを取得できませんでした。");
+                ip = ResolveServerAddress(O.Server!);
                 string ipFamily = ip.AddressFamily == AddressFamily.InterNetworkV6 ? "IPv6" : "IPv4";
                 Progress.Log("RESOLVE", PState.Ok, $"{O.Server} -> [{ipFamily}] {ip}", "Supplicant --> DNS");
             }
@@ -541,6 +629,7 @@ namespace RadiusTest
         public static int Run(Options o)
         {
             O = o;
+            ResetLocalIpCache();
             Progress.Reset();
             int rc;
             try

@@ -73,25 +73,22 @@ namespace RadiusTest
         {
             if (string.IsNullOrWhiteSpace(Server)) throw new ArgumentException("サーバーのアドレスまたはホスト名は必須です。");
 
-            // 角括弧表記 [2001:...%scope] や [::1] のトリム
+            // 角括弧表記 [2001:...%scope] や [::1]:1812 のトリム
             Server = Server.Trim();
-            if (Server.StartsWith("[") && Server.EndsWith("]"))
+            if (Server.StartsWith('[') && Server.EndsWith(']'))
             {
-                Server = Server.Substring(1, Server.Length - 2);
+                Server = Server[1..^1];
                 Ipv6 = true;
             }
-            else if (Server.Contains(':') && !IPAddress.TryParse(Server, out _))
+            else if (Server.StartsWith('[') && Server.Contains("]:"))
             {
                 // [fe80::1]:1812 のように角括弧付きでポートが含まれている場合
-                if (Server.StartsWith("[") && Server.Contains("]:"))
-                {
-                    int closing = Server.IndexOf("]:");
-                    string srv = Server.Substring(1, closing - 1);
-                    string portStr = Server.Substring(closing + 2);
-                    if (int.TryParse(portStr, out int p)) Port = p;
-                    Server = srv;
-                    Ipv6 = true;
-                }
+                int closing = Server.IndexOf("]:");
+                string srv = Server[1..closing];
+                string portStr = Server[(closing + 2)..];
+                if (int.TryParse(portStr, out int p)) Port = p;
+                Server = srv;
+                Ipv6 = true;
             }
             else if (Server.Contains(':'))
             {
@@ -102,8 +99,8 @@ namespace RadiusTest
             if (!string.IsNullOrEmpty(NasIp))
             {
                 NasIp = NasIp.Trim();
-                if (NasIp.StartsWith("[") && NasIp.EndsWith("]"))
-                    NasIp = NasIp.Substring(1, NasIp.Length - 2);
+                if (NasIp.StartsWith('[') && NasIp.EndsWith(']'))
+                    NasIp = NasIp[1..^1];
             }
 
             if (RadSec && Secret == null) Secret = "radsec";
@@ -164,7 +161,7 @@ namespace RadiusTest
                 {
                     string trimmed = p.Trim();
                     if (trimmed.Equals("none", StringComparison.OrdinalIgnoreCase) || trimmed.Equals("auto", StringComparison.OrdinalIgnoreCase)) continue;
-                    if (trimmed.StartsWith("[") && trimmed.EndsWith("]")) trimmed = trimmed.Substring(1, trimmed.Length - 2);
+                    if (trimmed.StartsWith('[') && trimmed.EndsWith(']')) trimmed = trimmed[1..^1];
                     if (!IPAddress.TryParse(trimmed, out _)) throw new ArgumentException($"無効な NAS-IP-Address です: '{p}'");
                 }
             }
@@ -172,7 +169,7 @@ namespace RadiusTest
             if (!string.IsNullOrEmpty(NasIpv6) && !NasIpv6.Equals("none", StringComparison.OrdinalIgnoreCase))
             {
                 string cleanV6 = NasIpv6.Trim();
-                if (cleanV6.StartsWith("[") && cleanV6.EndsWith("]")) cleanV6 = cleanV6.Substring(1, cleanV6.Length - 2);
+                if (cleanV6.StartsWith('[') && cleanV6.EndsWith(']')) cleanV6 = cleanV6[1..^1];
                 if (!IPAddress.TryParse(cleanV6, out var v6) || v6.AddressFamily != System.Net.Sockets.AddressFamily.InterNetworkV6)
                     throw new ArgumentException($"無効な NAS-IPv6-Address です: '{NasIpv6}' (IPv6 アドレス形式で指定してください)");
             }

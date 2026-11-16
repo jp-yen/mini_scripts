@@ -18,7 +18,7 @@ namespace RadiusTest
             string innerMethod = (_o.TtlsInner ?? "pap").ToLowerInvariant();
             Progress.Log("BUILD", PState.Ok, $"EAP-TTLS 内部 {innerMethod.ToUpperInvariant()} 認証を開始します: ユーザー=\"{_o.User}\"...", "Supplicant --> RADIUS");
 
-            byte[] avpUser = CreateAvp(1, Encoding.UTF8.GetBytes(_o.User!));
+            byte[] avpUser = CreateAvp(RadiusAttrType.UserName, Encoding.UTF8.GetBytes(_o.User!));
             byte[] innerPayload;
 
             if (innerMethod == "chap")
@@ -28,8 +28,8 @@ namespace RadiusTest
                 RandomNumberGenerator.Fill(chapChallenge);
                 byte[] chapPassword = Crypto.GenerateChapPassword(curEapId, _o.Pass ?? "", chapChallenge);
 
-                byte[] avpChallenge = CreateAvp(60, chapChallenge);
-                byte[] avpPass = CreateAvp(3, chapPassword);
+                byte[] avpChallenge = CreateAvp(RadiusAttrType.ChapChallenge, chapChallenge);
+                byte[] avpPass = CreateAvp(RadiusAttrType.ChapPassword, chapPassword);
 
                 innerPayload = new byte[avpUser.Length + avpChallenge.Length + avpPass.Length];
                 Buffer.BlockCopy(avpUser, 0, innerPayload, 0, avpUser.Length);
@@ -39,21 +39,9 @@ namespace RadiusTest
             else if (innerMethod == "mschapv2")
             {
                 // RFC 2548 / RFC 2759: MS-CHAP-Challenge (311/11) + MS-CHAP2-Response (311/25)
-                byte[] authChallenge = new byte[16];
-                RandomNumberGenerator.Fill(authChallenge);
-                byte[] peerChallenge = new byte[16];
-                RandomNumberGenerator.Fill(peerChallenge);
-
-                byte[] ntResponse = Crypto.GenerateMsChap2Response(_o.User!, _o.Pass ?? "", authChallenge, peerChallenge);
-
-                byte[] msChap2Resp = new byte[50];
-                msChap2Resp[0] = curEapId; // Ident
-                msChap2Resp[1] = 0;        // Flags
-                Buffer.BlockCopy(peerChallenge, 0, msChap2Resp, 2, 16);
-                Buffer.BlockCopy(ntResponse, 0, msChap2Resp, 26, 24);
-
-                byte[] avpChallenge = CreateVendorAvp(311, 11, authChallenge);
-                byte[] avpResponse = CreateVendorAvp(311, 25, msChap2Resp);
+                var ms = Crypto.CreateMsChap2Exchange(curEapId, _o.User!, _o.Pass ?? "");
+                byte[] avpChallenge = CreateVendorAvp(VendorId.Microsoft, MsVsaSubType.MsChapChallenge, ms.AuthChallenge);
+                byte[] avpResponse = CreateVendorAvp(VendorId.Microsoft, MsVsaSubType.MsChap2Response, ms.MsChap2ResponsePayload);
 
                 innerPayload = new byte[avpUser.Length + avpChallenge.Length + avpResponse.Length];
                 Buffer.BlockCopy(avpUser, 0, innerPayload, 0, avpUser.Length);
@@ -62,7 +50,7 @@ namespace RadiusTest
             }
             else // 既定: PAP
             {
-                byte[] avpPass = CreateAvp(2, Encoding.UTF8.GetBytes(_o.Pass ?? ""));
+                byte[] avpPass = CreateAvp(RadiusAttrType.UserPassword, Encoding.UTF8.GetBytes(_o.Pass ?? ""));
                 innerPayload = new byte[avpUser.Length + avpPass.Length];
                 Buffer.BlockCopy(avpUser, 0, innerPayload, 0, avpUser.Length);
                 Buffer.BlockCopy(avpPass, 0, innerPayload, avpUser.Length, avpPass.Length);
@@ -71,33 +59,7 @@ namespace RadiusTest
             ssl.Write(innerPayload, 0, innerPayload.Length);
             ssl.Flush();
 
-            byte[] encryptedInnerTls = vStream.ExtractOutgoingTls();
-            var innerEapResult = SendTlsPayload(curEapId, encryptedInnerTls);
-
-            if (innerEapResult != null)
-            {
-                if (innerEapResult.Code == 3)
-                {
-                    Progress.Log("RESULT", PState.Ok, "EAP-TTLS 認証成功: Access-Accept", "Authenticator <-- RADIUS");
-                    return 0;
-                }
-                if (innerEapResult.Code == 4)
-                {
-                    Progress.Log("RESULT", PState.Fail, "EAP-TTLS 認証拒否: Access-Reject", "Authenticator <-- RADIUS");
-                    return 1;
-                }
-
-                var ack = new EapPacket { Code = 2, Identifier = innerEapResult.Identifier, Type = 21, Data = new byte[] { 0x00 } };
-                var rResp = ExchangeRadius(BuildRadiusEapRequest(ack.Encode()));
-                if (rResp != null && rResp.Code == 2)
-                {
-                    Progress.Log("RESULT", PState.Ok, "EAP-TTLS 認証成功: Access-Accept", "Authenticator <-- RADIUS");
-                    return 0;
-                }
-            }
-
-            Progress.Log("RESULT", PState.Fail, "EAP-TTLS 認証失敗: Access-Reject", "Authenticator <-- RADIUS");
-            return 1;
+            return SendFinalTlsAndWaitAccept("EAP-TTLS", vStream, curEapId);
         }
     }
 }

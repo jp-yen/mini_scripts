@@ -5,23 +5,18 @@ using System;
 namespace RadiusTest
 {
     // ------------------------------------------------------------------
-    // 出力シンク (CLI コンソール / 将来の GUI RichTextBox / イベント連携用)
+    // 出力シンク (CLI コンソール / GUI RichTextBox / イベント連携用)
     // ------------------------------------------------------------------
-    public struct Seg
-    {
-        public ConsoleColor C;
-        public string T;
-        public Seg(ConsoleColor c, string t) { C = c; T = t; }
-    }
+    public readonly record struct Seg(ConsoleColor C, string T);
 
     public interface IOutput
     {
-        void Write(bool detail, Seg[] line);
+        void Write(Seg[] line);
     }
 
     public class ConsoleOutput : IOutput
     {
-        public void Write(bool detail, Seg[] line)
+        public void Write(Seg[] line)
         {
             foreach (Seg s in line)
             {
@@ -39,19 +34,19 @@ namespace RadiusTest
         public static Action<string>? Prompt;
         public static Func<string, string?>? PromptFunc;
 
-        public static void Line(bool detail, ConsoleColor c, string text)
+        public static void Line(ConsoleColor c, string text)
         {
-            Sink.Write(detail, new[] { new Seg(c, text) });
+            Sink.Write(new[] { new Seg(c, text) });
         }
 
-        public static void Blank(bool detail)
+        public static void Blank()
         {
-            Sink.Write(detail, new[] { new Seg(ConsoleColor.Gray, "") });
+            Sink.Write(new[] { new Seg(ConsoleColor.Gray, "") });
         }
 
-        public static void Segs(bool detail, params Seg[] segs)
+        public static void Segs(params Seg[] segs)
         {
-            Sink.Write(detail, segs);
+            Sink.Write(segs);
         }
     }
 }

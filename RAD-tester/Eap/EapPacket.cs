@@ -1,48 +1,80 @@
 // EapPacket.cs - EAP パケット構造体 (RFC 3748)
 
 using System;
-using System.Security.Cryptography;
 
 namespace RadiusTest
 {
+    public static class EapCode
+    {
+        public const byte Request = 1;
+        public const byte Response = 2;
+        public const byte Success = 3;
+        public const byte Failure = 4;
+    }
+
+    public static class EapType
+    {
+        public const byte Identity = 1;
+        public const byte Notification = 2;
+        public const byte Nak = 3;
+        public const byte Md5Challenge = 4;
+        public const byte Gtc = 6;
+        public const byte Tls = 13;
+        public const byte Ttls = 21;
+        public const byte Peap = 25;
+        public const byte MsChapV2 = 26;
+        public const byte Tlv = 33;
+        public const byte Fast = 43;
+        public const byte Teap = 55;
+    }
+
+    public static class EapTlsFlags
+    {
+        public const byte LengthIncluded = 0x80;
+        public const byte MoreFragments = 0x40;
+        public const byte Start = 0x20;
+        public const byte Version1 = 0x01;
+        public const byte Version0 = 0x00;
+    }
+
     // ------------------------------------------------------------------
     // EAP パケット構造体 (RFC 3748)
     // ------------------------------------------------------------------
     public class EapPacket
     {
-        public byte Code;        // 1=Request, 2=Response, 3=Success, 4=Failure
+        public byte Code;        // EapCode: 1=Request, 2=Response, 3=Success, 4=Failure
         public byte Identifier;
-        public byte Type;        // 1=Identity, 6=GTC, 13=EAP-TLS, 21=EAP-TTLS, 25=PEAP, 26=MS-CHAPv2, 43=FAST, 55=TEAP
+        public byte Type;        // EapType: 1=Identity, 6=GTC, 13=EAP-TLS, 21=EAP-TTLS, 25=PEAP, 26=MS-CHAPv2, 43=FAST, 55=TEAP
         public byte[] Data = Array.Empty<byte>();
 
         public static string CodeName(byte code) => code switch
         {
-            1 => "Request",
-            2 => "Response",
-            3 => "Success",
-            4 => "Failure",
+            EapCode.Request => "Request",
+            EapCode.Response => "Response",
+            EapCode.Success => "Success",
+            EapCode.Failure => "Failure",
             _ => $"Code-{code}"
         };
 
         public static string TypeName(byte type) => type switch
         {
-            1 => "Identity",
-            2 => "Notification",
-            3 => "NAK",
-            4 => "MD5-Challenge",
-            6 => "EAP-GTC",
-            13 => "EAP-TLS",
-            21 => "EAP-TTLS",
-            25 => "PEAP",
-            26 => "EAP-MSCHAPv2",
-            43 => "EAP-FAST",
-            55 => "EAP-TEAP",
+            EapType.Identity => "Identity",
+            EapType.Notification => "Notification",
+            EapType.Nak => "NAK",
+            EapType.Md5Challenge => "MD5-Challenge",
+            EapType.Gtc => "EAP-GTC",
+            EapType.Tls => "EAP-TLS",
+            EapType.Ttls => "EAP-TTLS",
+            EapType.Peap => "PEAP",
+            EapType.MsChapV2 => "EAP-MSCHAPv2",
+            EapType.Fast => "EAP-FAST",
+            EapType.Teap => "EAP-TEAP",
             _ => $"Type-{type}"
         };
 
         public byte[] Encode()
         {
-            if (Code == 3 || Code == 4)
+            if (Code == EapCode.Success || Code == EapCode.Failure)
             {
                 byte[] b = new byte[4];
                 b[0] = Code;
@@ -79,7 +111,7 @@ namespace RadiusTest
             if (effectiveLen < 4) return null;
 
             var p = new EapPacket { Code = code, Identifier = id };
-            if (code == 1 || code == 2)
+            if (code == EapCode.Request || code == EapCode.Response)
             {
                 if (effectiveLen >= 5)
                 {

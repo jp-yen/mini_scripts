@@ -96,14 +96,7 @@ namespace RadiusTest
 
             btnClear.Click += (s, e) =>
             {
-                lvProgress.Items.Clear();
-                _capturedPackets.Clear();
-                lbPackets.Items.Clear();
-                tvPacket.Nodes.Clear();
-                rtbHex.Clear();
-                rtbLog.Clear();
-                lblPktFlowVal.Text = "-";
-                lblPktDetailVal.Text = "-";
+                ClearResultViews();
                 lblStatus.Text = "ログクリア完了";
             };
 
@@ -131,6 +124,29 @@ namespace RadiusTest
                     DisplayPacketDetail(item.Packet, item.Label, item.Flow, item.Detail);
                 }
             };
+
+            tvPacket.AfterSelect += (s, e) =>
+            {
+                if (e.Node?.Tag is ValueTuple<int, int> range)
+                {
+                    HighlightHexRange(range.Item1, range.Item2);
+                }
+                else
+                {
+                    HighlightHexRange(-1, 0);
+                }
+            };
+        }
+
+        /// <summary>
+        /// 現在の UI 選択状態において TLS (RadSec または EAP トンネル) を使用するかどうかを判定します。
+        /// </summary>
+        private bool IsTlsSelectedInUi()
+        {
+            bool isEap = cmbEap.SelectedIndex > 0;
+            string? eapType = isEap ? cmbEap.SelectedItem?.ToString() : null;
+            bool isGtcPlain = isEap && eapType != null && eapType.StartsWith("EAP-GTC");
+            return rbRadSec.Checked || (isEap && !isGtcPlain);
         }
 
         private void UpdateUiState()
@@ -139,8 +155,7 @@ namespace RadiusTest
             bool isRadSec = rbRadSec.Checked;
             bool isEap = cmbEap.SelectedIndex > 0;
             string? eapType = isEap ? cmbEap.SelectedItem?.ToString() : null;
-            bool eapUsesTls = isEap && (eapType == null || !eapType.StartsWith("EAP-GTC"));
-            bool usesTls = isRadSec || eapUsesTls;
+            bool usesTls = IsTlsSelectedInUi();
 
             // Status-Server 選択時の排他制御
             txtUser.Enabled = !isStatus;

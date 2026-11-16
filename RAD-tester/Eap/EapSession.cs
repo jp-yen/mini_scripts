@@ -45,20 +45,20 @@ namespace RadiusTest
 
             _eapMethodType = _o.Eap switch
             {
-                "gtc" => 6,
-                "fast" => 43,
-                "teap" => 55,
-                "peap" or "peapv0" or "peapv1" => 25,
-                "ttls" => 21,
-                _ => 13
+                "gtc" => EapType.Gtc,
+                "fast" => EapType.Fast,
+                "teap" => EapType.Teap,
+                "peap" or "peapv0" or "peapv1" => EapType.Peap,
+                "ttls" => EapType.Ttls,
+                _ => EapType.Tls
             };
             _methodName = _eapMethodType switch
             {
-                6 => "EAP-GTC",
-                43 => "EAP-FAST",
-                55 => "EAP-TEAP",
-                25 => _o.Eap == "peapv1" ? "PEAPv1" : "PEAPv0",
-                21 => "EAP-TTLS",
+                EapType.Gtc => "EAP-GTC",
+                EapType.Fast => "EAP-FAST",
+                EapType.Teap => "EAP-TEAP",
+                EapType.Peap => _o.Eap == "peapv1" ? "PEAPv1" : "PEAPv0",
+                EapType.Ttls => "EAP-TTLS",
                 _ => "EAP-TLS"
             };
 
@@ -74,122 +74,62 @@ namespace RadiusTest
                 int chunkLen = Math.Min(253, eapBytes.Length - offset);
                 byte[] chunk = new byte[chunkLen];
                 Buffer.BlockCopy(eapBytes, offset, chunk, 0, chunkLen);
-                req.Attrs.Add(new RadiusAttr(79, chunk));
+                req.Attrs.Add(new RadiusAttr(RadiusAttrType.EapMessage, chunk));
                 offset += chunkLen;
             }
         }
 
+        private string GetOuterUser() => !string.IsNullOrWhiteSpace(_o.OuterId) ? _o.OuterId : (_o.User ?? "");
+
+        /// <summary>
+        /// EAP TLS フラグバイトに含めるプロトコルバージョン (PEAPv1 / EAP-FAST / EAP-TEAP は 0x01、それ以外は 0x00)
+        /// </summary>
+        private byte GetEapVersionFlag() =>
+            (_eapMethodType == EapType.Fast || _eapMethodType == EapType.Teap || _o.Eap == "peapv1")
+                ? EapTlsFlags.Version1
+                : EapTlsFlags.Version0;
+
         private RadiusPacket BuildRadiusEapRequest(byte[] eapBytes)
         {
+            // RFC 2865 / RFC 3579: パケット (Identifier) ごとに毎回暗号学的に安全な乱数で Request Authenticator を更新
+            RandomNumberGenerator.Fill(_reqAuth);
+
             var req = new RadiusPacket
             {
-                Code = 1, // Access-Request
+                Code = RadiusCode.AccessRequest,
                 Identifier = _radiusId,
                 Authenticator = _reqAuth
             };
 
             // 外側 (匿名) ユーザー名
-            string outerUser = !string.IsNullOrWhiteSpace(_o.OuterId) ? _o.OuterId : (_o.User ?? "");
-            req.Attrs.Add(new RadiusAttr(1, Encoding.UTF8.GetBytes(outerUser)));
+            req.Attrs.Add(new RadiusAttr(RadiusAttrType.UserName, Encoding.UTF8.GetBytes(GetOuterUser())));
 
             // EAP-Message 属性 (Type 79)
             AddEapMessage(req, eapBytes);
 
             // State 属性 (Challenge で返却された場合)
-            if (_state != null) req.Attrs.Add(new RadiusAttr(24, _state));
+            if (_state != null) req.Attrs.Add(new RadiusAttr(RadiusAttrType.State, _state));
 
-            // 標準 RADIUS 属性
-            Runner.AddNasIpAttr(req, _o.NasIp, _o.NasIpv6, _transport.LocalEndPoint?.Address);
-            if (_o.NasId != null) req.Attrs.Add(new RadiusAttr(32, Encoding.UTF8.GetBytes(_o.NasId)));
-            if (_o.Calling != null) req.Attrs.Add(new RadiusAttr(31, Encoding.UTF8.GetBytes(_o.Calling)));
-            if (_o.Called != null) req.Attrs.Add(new RadiusAttr(30, Encoding.UTF8.GetBytes(_o.Called)));
-            if (_o.NasPortType.HasValue)
-            {
-                uint pt = (uint)_o.NasPortType.Value;
-                req.Attrs.Add(new RadiusAttr(61, new byte[] { (byte)(pt >> 24), (byte)(pt >> 16), (byte)(pt >> 8), (byte)pt }));
-            }
-            if (_o.NasPortId != null) req.Attrs.Add(new RadiusAttr(87, Encoding.UTF8.GetBytes(_o.NasPortId)));
-            req.Attrs.Add(new RadiusAttr(6, new byte[] { 0, 0, 0, (byte)_o.ServiceType }));
-            if (_o.NasPort.HasValue)
-            {
-                uint np = (uint)_o.NasPort.Value;
-                req.Attrs.Add(new RadiusAttr(5, new byte[] { (byte)(np >> 24), (byte)(np >> 16), (byte)(np >> 8), (byte)np }));
-            }
-
-            // Message-Authenticator (Type 80) は EAP 認証で必須 (RFC 3579)
-            req.Attrs.Add(new RadiusAttr(80, new byte[16]));
-
-            // 追加属性
-            foreach (string a in _o.Attrs) Runner.AddExtra(req, a, false);
-            foreach (string a in _o.AttrsHex) Runner.AddExtra(req, a, true);
+            // 標準 RADIUS 属性・Message-Authenticator (Type 80 必須)・追加属性
+            Runner.AddStandardNasAndExtraAttrs(req, _o, _transport.LocalEndPoint?.Address, forceMsgAuth: true);
 
             return req;
         }
 
         private RadiusPacket? ExchangeRadius(RadiusPacket req)
         {
-            byte[] rawReq = req.Encode(_secret);
-            if (!_o.Brief) Printer.PrintPacket(req, $"[Supplicant --> RADIUS] 送信 Access-Request ({_methodName})", !_o.NoHex);
+            var (resp, _) = Runner.SendAndReceivePacket(
+                _transport, req, _secret, _o,
+                sendLabel: $"Access-Request ({_methodName})",
+                sendFlow: "Supplicant --> RADIUS",
+                defaultRecvFlow: "Supplicant <-- RADIUS",
+                verifyFlow: "Supplicant",
+                useAuthenticatorFlowOnFinalResponse: true,
+                requireMessageAuth: true);
 
-            int maxAttempts = _o.RadSec ? 1 : 1 + _o.Retries;
-            byte[]? rawResp = null;
-            var sw = Stopwatch.StartNew();
+            if (resp == null) return null;
 
-            for (int attempt = 1; attempt <= maxAttempts; attempt++)
-            {
-                Progress.Log("SEND", PState.Ok, $"{rawReq.Length} バイト送信 (試行 {attempt}/{maxAttempts})", "Supplicant --> RADIUS");
-                _transport.Send(rawReq);
-                sw.Restart();
-                rawResp = _transport.Receive(_o.Timeout * 1000);
-                sw.Stop();
-                if (rawResp != null) break;
-            }
-
-            if (rawResp == null)
-            {
-                Progress.Log("RECV", PState.Fail, $"RADIUS サーバーから応答がありませんでした ({maxAttempts} 回試行)", "Supplicant <-- RADIUS");
-                return null;
-            }
-
-            RadiusPacket resp;
-            try { resp = RadiusPacket.Parse(rawResp, 0, rawResp.Length); }
-            catch (Exception ex)
-            {
-                Progress.Log("RECV", PState.Fail, $"不正な RADIUS パケット形式です: {ex.Message}", "Supplicant <-- RADIUS");
-                return null;
-            }
-
-            long rtt = sw.ElapsedMilliseconds;
-            string recvFlow = (resp.Code == 2 || resp.Code == 3) ? "Authenticator <-- RADIUS" : "Supplicant <-- RADIUS";
-            Progress.Log("RECV", PState.Ok, $"{Dict.CodeName(resp.Code)} (コード {resp.Code}) id={resp.Identifier}, {rawResp.Length} バイト, RTT {rtt} ms", recvFlow);
-
-            if (!_o.Brief) Printer.PrintPacket(resp, $"[{recvFlow}] 受信 {Dict.CodeName(resp.Code)}", !_o.NoHex);
-
-            // ID およびオーセンティケータの検証
-            bool verifyOk = true;
-            if (resp.Identifier != _radiusId)
-            {
-                Progress.Log("VERIFY", PState.Warn, $"識別子 (Identifier) 不一致: 送信={_radiusId}, 受信={resp.Identifier} (試験を継続)", "Supplicant");
-                verifyOk = false;
-            }
-
-            if (!Crypto.VerifyResponseAuth(rawResp, _reqAuth, _secret))
-            {
-                Progress.Log("VERIFY", PState.Warn, "Response Authenticator 検証不一致 (試験を継続)", "Supplicant");
-                verifyOk = false;
-            }
-            if (!Crypto.VerifyMessageAuth(rawResp, _reqAuth, _secret))
-            {
-                Progress.Log("VERIFY", PState.Warn, "Message-Authenticator 検証不一致 (試験を継続)", "Supplicant");
-                verifyOk = false;
-            }
-
-            if (verifyOk)
-            {
-                Progress.Log("VERIFY", PState.Ok, "パケット長/ID 正常, Response/Message-Authenticator 正常", "Supplicant");
-            }
-
-            _state = resp.Get(24);
+            _state = resp.Get(RadiusAttrType.State);
             _radiusId++;
             return resp;
         }
@@ -208,12 +148,9 @@ namespace RadiusTest
                 int chunkLen = Math.Min(maxChunk, totalLen - offset);
                 bool more = (offset + chunkLen) < totalLen;
 
-                byte version = 0x00;
-                if (_eapMethodType == 43 || _eapMethodType == 55) version = 0x01; // FAST / TEAP
-                else if (_o.Eap == "peapv1") version = 0x01; // PEAPv1
-                byte flags = version;
-                if (isFirst) flags |= 0x80; // Length included (L)
-                if (more) flags |= 0x40;    // More fragments (M)
+                byte flags = GetEapVersionFlag();
+                if (isFirst) flags |= EapTlsFlags.LengthIncluded;
+                if (more) flags |= EapTlsFlags.MoreFragments;
 
                 using var ms = new MemoryStream();
                 ms.WriteByte(flags);
@@ -230,7 +167,7 @@ namespace RadiusTest
 
                 var eapResp = new EapPacket
                 {
-                    Code = 2, // Response
+                    Code = EapCode.Response,
                     Identifier = eapId,
                     Type = _eapMethodType,
                     Data = ms.ToArray()
@@ -240,7 +177,7 @@ namespace RadiusTest
                 var radiusResp = ExchangeRadius(radiusReq);
                 if (radiusResp == null) return null;
 
-                byte[] eapRaw = radiusResp.Concat(79);
+                byte[] eapRaw = radiusResp.Concat(RadiusAttrType.EapMessage);
                 var inEap = EapPacket.Parse(eapRaw, 0, eapRaw.Length);
                 if (inEap == null)
                 {
@@ -277,7 +214,7 @@ namespace RadiusTest
                     return null;
                 }
 
-                if (eapPkt.Code != 1)
+                if (eapPkt.Code != EapCode.Request)
                 {
                     return (assembledStream.ToArray(), eapPkt.Identifier);
                 }
@@ -290,8 +227,8 @@ namespace RadiusTest
                 }
 
                 byte flags = data[0];
-                bool hasLength = (flags & 0x80) != 0;
-                bool more = (flags & 0x40) != 0;
+                bool hasLength = (flags & EapTlsFlags.LengthIncluded) != 0;
+                bool more = (flags & EapTlsFlags.MoreFragments) != 0;
 
                 int off = 1;
                 if (hasLength)
@@ -327,10 +264,10 @@ namespace RadiusTest
                 }
 
                 // サーバーのフラグメントに対する ACK 送信 (空の EAP-Response)
-                byte ackFlags = (byte)((_eapMethodType == 43 || _eapMethodType == 55) ? 0x01 : 0x00);
+                byte ackFlags = GetEapVersionFlag();
                 var ackResp = new EapPacket
                 {
-                    Code = 2,
+                    Code = EapCode.Response,
                     Identifier = eapPkt.Identifier,
                     Type = _eapMethodType,
                     Data = new byte[] { ackFlags }
@@ -340,7 +277,7 @@ namespace RadiusTest
                 var radiusResp = ExchangeRadius(radiusReq);
                 if (radiusResp == null) return null;
 
-                byte[] eapRaw = radiusResp.Concat(79);
+                byte[] eapRaw = radiusResp.Concat(RadiusAttrType.EapMessage);
                 var nextPkt = EapPacket.Parse(eapRaw, 0, eapRaw.Length);
                 if (nextPkt == null)
                 {
@@ -359,12 +296,12 @@ namespace RadiusTest
             Progress.Log("BUILD", PState.Ok, $"{_methodName} 認証を開始します: ユーザー=\"{_o.User}\"...", "Supplicant --> RADIUS");
 
             // ステップ 1: 初期 EAP-Response/Identity を送信
-            string outerUser = !string.IsNullOrWhiteSpace(_o.OuterId) ? _o.OuterId : (_o.User ?? "");
+            string outerUser = GetOuterUser();
             var idResp = new EapPacket
             {
-                Code = 2, // Response
+                Code = EapCode.Response,
                 Identifier = 1,
-                Type = 1, // Identity
+                Type = EapType.Identity,
                 Data = Encoding.UTF8.GetBytes(outerUser)
             };
 
@@ -373,18 +310,19 @@ namespace RadiusTest
             var radiusResp = ExchangeRadius(radiusReq);
             if (radiusResp == null) return 4;
 
-            if (radiusResp.Code == 2)
+            if (radiusResp.Code == RadiusCode.AccessAccept)
             {
-                Progress.Log("RESULT", PState.Ok, "認証成功: Access-Accept", "Authenticator <-- RADIUS");
-                return 0;
+                // CVE-2023-52160 対策: TLS ハンドシェイクおよび内部認証を一切行わずに返された Access-Accept を拒否
+                Progress.Log("RESULT", PState.Fail, $"脆弱性検知 (CVE-2023-52160): {_methodName} 認証が開始される前に Access-Accept を受信しました。認証バイパス攻撃として拒否します。", "Authenticator <-- RADIUS");
+                return 1;
             }
-            if (radiusResp.Code == 3)
+            if (radiusResp.Code == RadiusCode.AccessReject)
             {
                 Progress.Log("RESULT", PState.Fail, "認証拒否: Access-Reject", "Authenticator <-- RADIUS");
                 return 1;
             }
 
-            byte[] eapBytes = radiusResp.Concat(79);
+            byte[] eapBytes = radiusResp.Concat(RadiusAttrType.EapMessage);
             var serverEap = EapPacket.Parse(eapBytes, 0, eapBytes.Length);
             if (serverEap == null)
             {
@@ -400,9 +338,9 @@ namespace RadiusTest
                 Progress.Log("EAP", PState.Info, $"サーバー提案 EAP タイプ: {EapPacket.TypeName(serverEap.Type)} ({serverEap.Type})。EAP-NAK を送信して {_methodName} ({_eapMethodType}) を要求", "Supplicant --> RADIUS");
                 var nakResp = new EapPacket
                 {
-                    Code = 2,
+                    Code = EapCode.Response,
                     Identifier = serverEap.Identifier,
-                    Type = 3, // NAK
+                    Type = EapType.Nak,
                     Data = new byte[] { _eapMethodType }
                 };
 
@@ -410,7 +348,7 @@ namespace RadiusTest
                 var nakRespRadius = ExchangeRadius(nakReq);
                 if (nakRespRadius == null) return 4;
 
-                byte[] nakEapBytes = nakRespRadius.Concat(79);
+                byte[] nakEapBytes = nakRespRadius.Concat(RadiusAttrType.EapMessage);
                 serverEap = EapPacket.Parse(nakEapBytes, 0, nakEapBytes.Length);
                 if (serverEap == null)
                 {
@@ -427,7 +365,7 @@ namespace RadiusTest
             }
 
             // GTC は TLS トンネルを使用せず直接認証
-            if (_eapMethodType == 6)
+            if (_eapMethodType == EapType.Gtc)
             {
                 return RunGtc(serverEap);
             }
@@ -438,7 +376,7 @@ namespace RadiusTest
                 Progress.Log("EAP", PState.Fail, $"サーバー EAP-{_methodName} のデータが空です (Flags フィールド欠落)");
                 return 4;
             }
-            if ((serverEap.Data[0] & 0x20) == 0)
+            if ((serverEap.Data[0] & EapTlsFlags.Start) == 0)
             {
                 Progress.Log("EAP", PState.Fail, $"サーバー EAP-{_methodName} に Start フラグが含まれていません (Flags=0x{serverEap.Data[0]:x2})");
                 return 4;
@@ -459,18 +397,13 @@ namespace RadiusTest
             var clientCerts = _tlsCtx.ClientCert != null ? new X509CertificateCollection { _tlsCtx.ClientCert } : null;
 
             var authTask = ssl.AuthenticateAsClientAsync(targetHost, clientCerts, _tlsCtx.GetProtocols(), false);
+            _ = authTask.ContinueWith(_ => vStream.NotifyCompleted());
             byte curEapId = serverEap.Identifier;
 
             // TLS ハンドシェイクの送受信ループ
             while (!authTask.IsCompleted)
             {
-                byte[] outgoingTls = vStream.ExtractOutgoingTls();
-                int retries = 0;
-                while (outgoingTls.Length == 0 && !authTask.IsCompleted && retries++ < 50)
-                {
-                    Thread.Sleep(20);
-                    outgoingTls = vStream.ExtractOutgoingTls();
-                }
+                byte[] outgoingTls = vStream.WaitAndExtractOutgoingTls(() => authTask.IsCompleted, 1000);
 
                 if (outgoingTls.Length > 0)
                 {
@@ -482,12 +415,17 @@ namespace RadiusTest
                         return 4;
                     }
 
-                    if (nextEap.Code == 3)
+                    if (nextEap.Code == EapCode.Success)
                     {
+                        if (_eapMethodType != EapType.Tls || !authTask.IsCompletedSuccessfully)
+                        {
+                            Progress.Log("RESULT", PState.Fail, $"脆弱性検知 (CVE-2023-52160): {_methodName} の TLS ハンドシェイクまたは内部認証が完了する前に EAP-Success を受信しました。認証を拒否します。", "Authenticator <-- RADIUS");
+                            return 1;
+                        }
                         Progress.Log("RESULT", PState.Ok, "認証成功: Access-Accept (EAP-Success)", "Authenticator <-- RADIUS");
                         return 0;
                     }
-                    if (nextEap.Code == 4)
+                    if (nextEap.Code == EapCode.Failure)
                     {
                         Progress.Log("RESULT", PState.Fail, "認証拒否: Access-Reject (EAP-Failure)", "Authenticator <-- RADIUS");
                         return 1;
@@ -516,87 +454,160 @@ namespace RadiusTest
                 return 3;
             }
 
-            Progress.Log("TLS", PState.Ok, $"TLS トンネル確立完了! プロトコル: {ssl.SslProtocol}, 暗号スイート: {ssl.NegotiatedCipherSuite}", "Supplicant <--> RADIUS");
-            if (ssl.RemoteCertificate != null)
-            {
-                var sc = new X509Certificate2(ssl.RemoteCertificate);
-                Progress.Info("TLS", $"サーバー証明書: {sc.Subject} (発行者: {sc.Issuer})");
-            }
-            if (ssl.IsMutuallyAuthenticated)
-            {
-                Progress.Info("TLS", "相互 TLS 確立（サーバーがクライアント証明書を受入）");
-            }
+            _tlsCtx.LogNegotiatedState(ssl, "TLS トンネル確立完了! プロトコル");
 
             // 各方式の内部認証処理
-            if (_eapMethodType == 13) // EAP-TLS
+            return _eapMethodType switch
             {
-                return FinishEapTls(vStream, curEapId);
-            }
-            else if (_eapMethodType == 25) // PEAP
-            {
-                return RunPeapInner(ssl, vStream, curEapId);
-            }
-            else if (_eapMethodType == 43) // EAP-FAST
-            {
-                return RunFastInner(ssl, vStream, curEapId);
-            }
-            else if (_eapMethodType == 55) // EAP-TEAP
-            {
-                return RunTeapInner(ssl, vStream, curEapId);
-            }
-            else // EAP-TTLS
-            {
-                return RunTtlsInner(ssl, vStream, curEapId);
-            }
+                EapType.Tls => SendFinalTlsAndWaitAccept("EAP-TLS", vStream, curEapId),
+                EapType.Peap => RunPeapInner(ssl, vStream, curEapId),
+                EapType.Fast => RunFastInner(ssl, vStream, curEapId),
+                EapType.Teap => RunTeapInner(ssl, vStream, curEapId),
+                _ => RunTtlsInner(ssl, vStream, curEapId)
+            };
         }
 
-        private int FinishEapTls(EapTlsTransportStream vStream, byte curEapId)
+        /// <summary>
+        /// トンネル型 EAP (PEAP / EAP-FAST / EAP-TEAP) 共通の内部 TLS レコード送受信仲介ループ。
+        /// CVE-2023-52160 対策 (内部認証未完了時の早期 Accept 遮断) を全方式に一貫適用します。
+        /// </summary>
+        private int RunInnerTlsPump(
+            string label,
+            Task innerTask,
+            EapTlsTransportStream vStream,
+            byte initialEapId,
+            Func<bool> isInnerSuccess,
+            Func<string?> getFailureReason)
         {
+            _ = innerTask.ContinueWith(_ => vStream.NotifyCompleted());
+            byte lastServerEapId = initialEapId;
+            byte ackFlags = GetEapVersionFlag();
+
+            while (!innerTask.IsCompleted)
+            {
+                byte[] outgoingTls = vStream.WaitAndExtractOutgoingTls(() => innerTask.IsCompleted, 600);
+
+                if (outgoingTls.Length > 0)
+                {
+                    var nextEap = SendTlsPayload(lastServerEapId, outgoingTls);
+                    if (nextEap == null) break;
+                    if (nextEap.Code == EapCode.Success)
+                    {
+                        if (!isInnerSuccess())
+                        {
+                            Progress.Log("RESULT", PState.Fail, $"脆弱性検知 (CVE-2023-52160 類似): 内部 {label} 認証が完了していない状態で EAP-Success を受信しました。認証を拒否します。", "Authenticator <-- RADIUS");
+                            return 1;
+                        }
+                        Progress.Log("RESULT", PState.Ok, $"{label} 認証成功: Access-Accept", "Authenticator <-- RADIUS");
+                        return 0;
+                    }
+                    if (nextEap.Code == EapCode.Failure)
+                    {
+                        Progress.Log("RESULT", PState.Fail, $"{label} 認証拒否: Access-Reject", "Authenticator <-- RADIUS");
+                        return 1;
+                    }
+
+                    var rx = ReceiveTlsPayload(nextEap);
+                    if (rx != null)
+                    {
+                        lastServerEapId = rx.Value.NextEapId;
+                        vStream.FeedIncomingTls(rx.Value.TlsData);
+                    }
+                }
+                else if (!innerTask.IsCompleted)
+                {
+                    // サーバーからの後続パケットを取得するための空 ACK
+                    var ack = new EapPacket { Code = EapCode.Response, Identifier = lastServerEapId, Type = _eapMethodType, Data = new byte[] { ackFlags } };
+                    var rResp = ExchangeRadius(BuildRadiusEapRequest(ack.Encode()));
+                    if (rResp == null) break;
+                    if (rResp.Code == RadiusCode.AccessAccept)
+                    {
+                        if (!isInnerSuccess())
+                        {
+                            Progress.Log("RESULT", PState.Fail, $"脆弱性検知 (CVE-2023-52160 類似): 内部 {label} 認証が完了していない状態で Access-Accept を受信しました。認証を拒否します。", "Authenticator <-- RADIUS");
+                            return 1;
+                        }
+                        Progress.Log("RESULT", PState.Ok, $"{label} 認証成功: Access-Accept", "Authenticator <-- RADIUS");
+                        return 0;
+                    }
+                    if (rResp.Code == RadiusCode.AccessReject)
+                    {
+                        Progress.Log("RESULT", PState.Fail, $"{label} 認証拒否: Access-Reject", "Authenticator <-- RADIUS");
+                        return 1;
+                    }
+
+                    byte[] eapBytes = rResp.Concat(RadiusAttrType.EapMessage);
+                    var inEap = EapPacket.Parse(eapBytes, 0, eapBytes.Length);
+                    if (inEap != null)
+                    {
+                        var rx = ReceiveTlsPayload(inEap);
+                        if (rx != null)
+                        {
+                            lastServerEapId = rx.Value.NextEapId;
+                            vStream.FeedIncomingTls(rx.Value.TlsData);
+                        }
+                    }
+                }
+            }
+
+            if (isInnerSuccess())
+            {
+                return SendFinalTlsAndWaitAccept(label, vStream, lastServerEapId);
+            }
+
+            string? reason = getFailureReason();
+            Progress.Log("RESULT", PState.Fail, $"{label} 認証失敗{(reason != null ? ": " + reason : "")}", "Authenticator <-- RADIUS");
+            return 1;
+        }
+
+        /// <summary>
+        /// 残存する最終 TLS レコード (または空の完了 ACK) を送信し、サーバーからの EAP-Success / Access-Accept を待機します。
+        /// EAP-TLS / EAP-TTLS / PEAP / EAP-FAST / EAP-TEAP の最終フェーズで共通利用されます。
+        /// </summary>
+        private int SendFinalTlsAndWaitAccept(string label, EapTlsTransportStream vStream, byte curEapId)
+        {
+            byte ackFlags = GetEapVersionFlag();
             byte[] finalTls = vStream.ExtractOutgoingTls();
+
             if (finalTls.Length > 0)
             {
                 var finalEap = SendTlsPayload(curEapId, finalTls);
                 if (finalEap != null)
                 {
-                    if (finalEap.Code == 3)
+                    if (finalEap.Code == EapCode.Success)
                     {
-                        Progress.Log("RESULT", PState.Ok, "EAP-TLS 認証成功: Access-Accept", "Authenticator <-- RADIUS");
+                        Progress.Log("RESULT", PState.Ok, $"{label} 認証成功: Access-Accept", "Authenticator <-- RADIUS");
                         return 0;
                     }
-                    if (finalEap.Code == 4)
+                    if (finalEap.Code == EapCode.Failure)
                     {
-                        Progress.Log("RESULT", PState.Fail, "EAP-TLS 認証拒否: Access-Reject", "Authenticator <-- RADIUS");
+                        Progress.Log("RESULT", PState.Fail, $"{label} 認証拒否: Access-Reject", "Authenticator <-- RADIUS");
                         return 1;
                     }
-                    // FreeRADIUS 等の空 EAP-Request/TLS (Code 1) によるハンドシェイク完了 ACK 要求への対応
-                    if (finalEap.Code == 1)
+                    if (finalEap.Code == EapCode.Request)
                     {
-                        var ack = new EapPacket { Code = 2, Identifier = finalEap.Identifier, Type = 13, Data = new byte[] { 0x00 } };
-                        var rResp = ExchangeRadius(BuildRadiusEapRequest(ack.Encode()));
-                        if (rResp != null && rResp.Code == 2)
-                        {
-                            Progress.Log("RESULT", PState.Ok, "EAP-TLS 認証成功: Access-Accept", "Authenticator <-- RADIUS");
-                            return 0;
-                        }
-                        if (rResp != null && rResp.Code == 3)
-                        {
-                            Progress.Log("RESULT", PState.Fail, "EAP-TLS 認証拒否: Access-Reject", "Authenticator <-- RADIUS");
-                            return 1;
-                        }
+                        curEapId = finalEap.Identifier;
                     }
                 }
             }
-            else
+
+            var ack = new EapPacket { Code = EapCode.Response, Identifier = curEapId, Type = _eapMethodType, Data = new byte[] { ackFlags } };
+            var rResp = ExchangeRadius(BuildRadiusEapRequest(ack.Encode()));
+            if (rResp != null)
             {
-                var ack = new EapPacket { Code = 2, Identifier = curEapId, Type = 13, Data = new byte[] { 0x00 } };
-                var rResp = ExchangeRadius(BuildRadiusEapRequest(ack.Encode()));
-                if (rResp != null && rResp.Code == 2)
+                if (rResp.Code == RadiusCode.AccessAccept)
                 {
-                    Progress.Log("RESULT", PState.Ok, "EAP-TLS 認証成功: Access-Accept", "Authenticator <-- RADIUS");
+                    Progress.Log("RESULT", PState.Ok, $"{label} 認証成功: Access-Accept", "Authenticator <-- RADIUS");
                     return 0;
                 }
+                if (rResp.Code == RadiusCode.AccessReject)
+                {
+                    Progress.Log("RESULT", PState.Fail, $"{label} 認証拒否: Access-Reject", "Authenticator <-- RADIUS");
+                    return 1;
+                }
             }
-            Progress.Log("RESULT", PState.Fail, "EAP-TLS 完了 (Access-Accept 未受信)", "Authenticator <-- RADIUS");
+
+            Progress.Log("RESULT", PState.Fail, $"{label} 完了 (Access-Accept 未受信)", "Authenticator <-- RADIUS");
             return 1;
         }
 

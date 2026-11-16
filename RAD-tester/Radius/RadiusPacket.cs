@@ -1,6 +1,7 @@
 // RadiusPacket.cs - RADIUS パケット & 属性データ構造 (エンコード / デコード)
 
 using System;
+using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.IO;
 using System.Security.Cryptography;
@@ -21,6 +22,16 @@ namespace RadiusTest
             Value = v ?? Array.Empty<byte>();
         }
 
+        /// <summary>
+        /// 32bit 符号なし整数をネットワークバイトオーダー (Big-Endian 4 バイト) の RADIUS 属性として生成します。
+        /// </summary>
+        public static RadiusAttr FromUInt32(byte type, uint val)
+        {
+            byte[] bytes = new byte[4];
+            BinaryPrimitives.WriteUInt32BigEndian(bytes, val);
+            return new RadiusAttr(type, bytes);
+        }
+
         public static RadiusAttr CreateVsa(uint vendorId, byte subType, byte[] subData)
         {
             ArgumentNullException.ThrowIfNull(subData);
@@ -28,20 +39,17 @@ namespace RadiusTest
                 throw new ArgumentException($"VSA サブデータの長さ ({subData.Length} バイト) が上限 (247 バイト) を超えています。", nameof(subData));
 
             byte[] v = new byte[6 + subData.Length];
-            v[0] = (byte)(vendorId >> 24);
-            v[1] = (byte)(vendorId >> 16);
-            v[2] = (byte)(vendorId >> 8);
-            v[3] = (byte)vendorId;
+            BinaryPrimitives.WriteUInt32BigEndian(v.AsSpan(0, 4), vendorId);
             v[4] = subType;
             v[5] = (byte)(2 + subData.Length);
             Buffer.BlockCopy(subData, 0, v, 6, subData.Length);
-            return new RadiusAttr(26, v);
+            return new RadiusAttr(RadiusAttrType.VendorSpecific, v);
         }
 
         public (uint VendorId, byte SubType, byte[] SubData)? AsVsa()
         {
-            if (Type != 26 || Value.Length < 6) return null;
-            uint vid = (uint)((Value[0] << 24) | (Value[1] << 16) | (Value[2] << 8) | Value[3]);
+            if (Type != RadiusAttrType.VendorSpecific || Value.Length < 6) return null;
+            uint vid = BinaryPrimitives.ReadUInt32BigEndian(Value.AsSpan(0, 4));
             byte st = Value[4];
             int slen = Value[5];
             int available = Math.Max(0, Value.Length - 6);
@@ -72,7 +80,7 @@ namespace RadiusTest
             foreach (var a in Attrs)
             {
                 var vsa = a.AsVsa();
-                if (vsa.HasValue && vsa.Value.VendorId == 311 && vsa.Value.SubType == subType)
+                if (vsa.HasValue && vsa.Value.VendorId == VendorId.Microsoft && vsa.Value.SubType == subType)
                     return (vsa.Value.SubType, vsa.Value.SubData);
             }
             return null;
@@ -113,8 +121,7 @@ namespace RadiusTest
             byte[] buf = new byte[len];
             buf[0] = Code;
             buf[1] = Identifier;
-            buf[2] = (byte)(len >> 8);
-            buf[3] = (byte)len;
+            BinaryPrimitives.WriteUInt16BigEndian(buf.AsSpan(2, 2), (ushort)len);
             Buffer.BlockCopy(Authenticator, 0, buf, 4, 16);
 
             int off = 20;
@@ -123,7 +130,7 @@ namespace RadiusTest
             {
                 buf[off++] = a.Type;
                 buf[off++] = (byte)(2 + a.Value.Length);
-                if (a.Type == 80 && a.Value.Length == 16) msgAuthOff = off;
+                if (a.Type == RadiusAttrType.MessageAuthenticator && a.Value.Length == 16) msgAuthOff = off;
                 Buffer.BlockCopy(a.Value, 0, buf, off, a.Value.Length);
                 off += a.Value.Length;
             }
@@ -131,8 +138,7 @@ namespace RadiusTest
             if (msgAuthOff >= 0 && secret != null)
             {
                 Array.Clear(buf, msgAuthOff, 16);
-                using var hmac = new HMACMD5(secret);
-                byte[] mac = hmac.ComputeHash(buf);
+                byte[] mac = HMACMD5.HashData(secret, buf);
                 Buffer.BlockCopy(mac, 0, buf, msgAuthOff, 16);
             }
 
@@ -152,7 +158,7 @@ namespace RadiusTest
                 Code = buf[offset],
                 Identifier = buf[offset + 1]
             };
-            int pktLen = (buf[offset + 2] << 8) | buf[offset + 3];
+            int pktLen = BinaryPrimitives.ReadUInt16BigEndian(buf.AsSpan(offset + 2, 2));
             if (pktLen < 20 || pktLen > 4096 || pktLen > length)
             {
                 p.Malformed = true;

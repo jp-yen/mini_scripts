@@ -80,12 +80,8 @@ namespace RadiusTest
 
         private TextBox txtCustomAttrs = null!;
 
-        // グループボックス
-        private GroupBox grpAuth = null!;
-        private GroupBox grpEap = null!;
+        // グループボックス (動的に有効/無効・見出しを切り替える TLS グループのみ保持)
         private GroupBox grpTls = null!;
-        private GroupBox grpNas = null!;
-        private GroupBox grpCustomAttrs = null!;
 
         // アクションボタン
         private Button btnRun = null!;
@@ -101,17 +97,32 @@ namespace RadiusTest
         private Label lblPktFlowVal = null!;
         private Label lblPktDetailVal = null!;
         private RichTextBox rtbLog = null!;
-        private StatusStrip statusStrip = null!;
         private ToolStripStatusLabel lblStatus = null!;
 
-        // パケット保持リスト
+        // パケット保持リスト・共通ツールチップ
         private readonly List<(RadiusPacket Packet, string Label, string Flow, string Detail)> _capturedPackets = new List<(RadiusPacket, string, string, string)>();
+        private readonly ToolTip _toolTip = new ToolTip
+        {
+            AutoPopDelay = 8000,
+            InitialDelay = 300,
+            ReshowDelay = 150,
+            ShowAlways = true
+        };
         private bool _isRunning = false;
 
         public MainForm()
         {
             InitializeComponent();
             SetupEvents();
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                _toolTip.Dispose();
+            }
+            base.Dispose(disposing);
         }
 
         private void InitializeComponent()
@@ -135,14 +146,14 @@ namespace RadiusTest
             // ---------------------------------------------------------
             BuildLeftSettingsPanel(splitMain.Panel1);
 
-            var (splitPacket, splitPacketLeft) = BuildResultTabs(splitMain);
+            var (splitPacket, splitPacketBottom) = BuildResultTabs(splitMain);
             this.Controls.Add(splitMain);
 
             // フォーム読み込み完了後に安全にスプリッター幅と最小サイズを設定
-            this.Load += (s, e) => ConfigureSplitters(splitMain, splitPacket, splitPacketLeft);
+            this.Load += (s, e) => ConfigureSplitters(splitMain, splitPacket, splitPacketBottom);
 
             // ステータスバー
-            statusStrip = new StatusStrip();
+            var statusStrip = new StatusStrip();
             lblStatus = new ToolStripStatusLabel { Text = "準備完了" };
             statusStrip.Items.Add(lblStatus);
             this.Controls.Add(statusStrip);
@@ -156,5 +167,6 @@ namespace RadiusTest
 
             // 初期状態の UI 反映
             UpdateUiState();
-        }    }
+        }
+    }
 }

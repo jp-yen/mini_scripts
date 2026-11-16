@@ -14,15 +14,15 @@ namespace RadiusTest
         {
             Progress.Log("BUILD", PState.Ok, $"EAP-GTC 認証を開始: ユーザー=\"{_o.User}\"");
 
-            string prompt = Encoding.UTF8.GetString(serverEap.Data);
+            string prompt = Printer.SanitizeControlChars(Encoding.UTF8.GetString(serverEap.Data));
             if (!string.IsNullOrEmpty(prompt))
                 Progress.Log("GTC", PState.Ok, $"サーバーチャレンジプロンプト: \"{prompt}\"");
 
             var gtcResp = new EapPacket
             {
-                Code = 2, // Response
+                Code = EapCode.Response,
                 Identifier = serverEap.Identifier,
-                Type = 6, // EAP-GTC
+                Type = EapType.Gtc,
                 Data = Encoding.UTF8.GetBytes(_o.Pass ?? "")
             };
 
@@ -31,27 +31,27 @@ namespace RadiusTest
             var radiusResp = ExchangeRadius(radiusReq);
             if (radiusResp == null) return 4;
 
-            if (radiusResp.Code == 2)
+            if (radiusResp.Code == RadiusCode.AccessAccept)
             {
                 Progress.Log("RESULT", PState.Ok, "EAP-GTC 認証成功: Access-Accept (EAP-Success)", "Authenticator <-- RADIUS");
                 return 0;
             }
-            if (radiusResp.Code == 3)
+            if (radiusResp.Code == RadiusCode.AccessReject)
             {
                 Progress.Log("RESULT", PState.Fail, "EAP-GTC 認証拒否: Access-Reject (EAP-Failure)", "Authenticator <-- RADIUS");
                 return 1;
             }
 
-            byte[] eapBytes = radiusResp.Concat(79);
+            byte[] eapBytes = radiusResp.Concat(RadiusAttrType.EapMessage);
             var inEap = EapPacket.Parse(eapBytes, 0, eapBytes.Length);
             if (inEap != null)
             {
-                if (inEap.Code == 3)
+                if (inEap.Code == EapCode.Success)
                 {
                     Progress.Log("RESULT", PState.Ok, "EAP-GTC 認証成功: Access-Accept (EAP-Success)", "Authenticator <-- RADIUS");
                     return 0;
                 }
-                if (inEap.Code == 4)
+                if (inEap.Code == EapCode.Failure)
                 {
                     Progress.Log("RESULT", PState.Fail, "EAP-GTC 認証拒否: Access-Reject (EAP-Failure)", "Authenticator <-- RADIUS");
                     return 1;

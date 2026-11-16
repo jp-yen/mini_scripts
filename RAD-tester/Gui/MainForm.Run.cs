@@ -28,14 +28,7 @@ namespace RadiusTest
             lblStatus.Text = "RADIUS 認証テストを実行中...";
 
             // UI 状態の初期化
-            lvProgress.Items.Clear();
-            _capturedPackets.Clear();
-            lbPackets.Items.Clear();
-            tvPacket.Nodes.Clear();
-            rtbHex.Clear();
-            rtbLog.Clear();
-            lblPktFlowVal.Text = "-";
-            lblPktDetailVal.Text = "-";
+            ClearResultViews();
 
             // Progress と Printer のイベント購読
             Action<ProgressEntry> onProg = entry =>

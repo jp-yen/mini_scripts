@@ -6,6 +6,62 @@ using System.Collections.Generic;
 namespace RadiusTest
 {
     // ------------------------------------------------------------------
+    // RADIUS プロトコル定数 (コード / 属性タイプ / ベンダー / MS-VSA)
+    // ------------------------------------------------------------------
+    public static class RadiusCode
+    {
+        public const byte AccessRequest = 1;
+        public const byte AccessAccept = 2;
+        public const byte AccessReject = 3;
+        public const byte AccountingRequest = 4;
+        public const byte AccountingResponse = 5;
+        public const byte AccessChallenge = 11;
+        public const byte StatusServer = 12;
+        public const byte StatusClient = 13;
+        public const byte DisconnectRequest = 40;
+        public const byte DisconnectAck = 41;
+        public const byte DisconnectNak = 42;
+        public const byte CoaRequest = 43;
+        public const byte CoaAck = 44;
+        public const byte CoaNak = 45;
+    }
+
+    public static class RadiusAttrType
+    {
+        public const byte UserName = 1;
+        public const byte UserPassword = 2;
+        public const byte ChapPassword = 3;
+        public const byte NasIpAddress = 4;
+        public const byte NasPort = 5;
+        public const byte ServiceType = 6;
+        public const byte ReplyMessage = 18;
+        public const byte State = 24;
+        public const byte VendorSpecific = 26;
+        public const byte CalledStationId = 30;
+        public const byte CallingStationId = 31;
+        public const byte NasIdentifier = 32;
+        public const byte ChapChallenge = 60;
+        public const byte NasPortType = 61;
+        public const byte EapMessage = 79;
+        public const byte MessageAuthenticator = 80;
+        public const byte NasPortId = 87;
+        public const byte NasIpv6Address = 95;
+    }
+
+    public static class VendorId
+    {
+        public const uint Microsoft = 311;
+    }
+
+    public static class MsVsaSubType
+    {
+        public const byte MsChapError = 2;
+        public const byte MsChapChallenge = 11;
+        public const byte MsChap2Response = 25;
+        public const byte MsChap2Success = 26;
+    }
+
+    // ------------------------------------------------------------------
     // RADIUS 辞書 & Microsoft VSA サブタイプ定義
     // ------------------------------------------------------------------
     public class AttrDef

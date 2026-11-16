@@ -1,6 +1,7 @@
 // RadSecTransport.cs - RadSec (RADIUS over TCP/TLS) トランスポート
 
 using System;
+using System.Buffers.Binary;
 using System.IO;
 using System.Net;
 using System.Net.Security;
@@ -23,14 +24,19 @@ namespace RadiusTest
             try
             {
                 _tcp = new TcpClient(ep.AddressFamily);
-                var ar = _tcp.BeginConnect(ep.Address, ep.Port, null, null);
-                if (!ar.AsyncWaitHandle.WaitOne(_o.Timeout * 1000))
+                var connectTask = _tcp.ConnectAsync(ep.Address, ep.Port);
+                if (!connectTask.Wait(_o.Timeout * 1000))
                 {
                     Progress.Log("CONNECT", PState.Fail, $"TCP 接続がタイムアウトしました ({_o.Timeout}秒)", "Supplicant --> RADIUS");
                     return false;
                 }
-                _tcp.EndConnect(ar);
                 Progress.Log("CONNECT", PState.Ok, $"TCP 接続確立: ローカル {_tcp.Client.LocalEndPoint} -> サーバー {ep}", "Supplicant --> RADIUS");
+            }
+            catch (AggregateException aex)
+            {
+                Exception ex = aex.InnerException ?? aex;
+                Progress.Log("CONNECT", PState.Fail, $"TCP 接続に失敗しました: {ex.Message}", "Supplicant --> RADIUS");
+                return false;
             }
             catch (Exception ex)
             {
@@ -47,19 +53,7 @@ namespace RadiusTest
                 var certs = _tls.ClientCert != null ? new X509CertificateCollection { _tls.ClientCert } : null;
 
                 _ssl.AuthenticateAsClient(targetHost, certs, _tls.GetProtocols(), false);
-
-                string info = $"{_ssl.SslProtocol}, 暗号スイート {_ssl.NegotiatedCipherSuite}";
-                Progress.Log("TLS", PState.Ok, $"TLS ハンドシェイク完了: {info}", "Supplicant <--> RADIUS");
-
-                if (_ssl.RemoteCertificate != null)
-                {
-                    var sc = new X509Certificate2(_ssl.RemoteCertificate);
-                    Progress.Info("TLS", $"サーバー証明書: {sc.Subject} (発行者: {sc.Issuer})");
-                }
-                if (_ssl.IsMutuallyAuthenticated)
-                {
-                    Progress.Info("TLS", "相互 TLS 確立（サーバーがクライアント証明書を受入）");
-                }
+                _tls.LogNegotiatedState(_ssl, "TLS ハンドシェイク完了");
                 return true;
             }
             catch (Exception ex)
@@ -83,27 +77,23 @@ namespace RadiusTest
             _tcp.ReceiveTimeout = timeoutMs;
 
             byte[] header = new byte[4];
-            int got = 0;
             try
             {
-                while (got < 4)
-                {
-                    int r = _ssl.Read(header, got, 4 - got);
-                    if (r <= 0) return null;
-                    got += r;
-                }
-                int pktLen = (header[2] << 8) | header[3];
+                _ssl.ReadExactly(header, 0, 4);
+                int pktLen = BinaryPrimitives.ReadUInt16BigEndian(header.AsSpan(2, 2));
                 if (pktLen < 20 || pktLen > 4096) throw new InvalidDataException($"無効な RADIUS パケット長です: {pktLen}");
 
                 byte[] buf = new byte[pktLen];
                 Buffer.BlockCopy(header, 0, buf, 0, 4);
-                while (got < pktLen)
+                if (pktLen > 4)
                 {
-                    int r = _ssl.Read(buf, got, pktLen - got);
-                    if (r <= 0) return null;
-                    got += r;
+                    _ssl.ReadExactly(buf, 4, pktLen - 4);
                 }
                 return buf;
+            }
+            catch (EndOfStreamException)
+            {
+                return null;
             }
             catch (IOException ex) when (ex.InnerException is SocketException se && (se.SocketErrorCode == SocketError.TimedOut || se.SocketErrorCode == SocketError.ConnectionReset))
             {

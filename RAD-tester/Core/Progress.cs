@@ -68,12 +68,12 @@ namespace RadiusTest
             }
             segs.Add(new Seg(ConsoleColor.Gray, msg));
 
-            Out.Segs(false, segs.ToArray());
+            Out.Segs(segs.ToArray());
         }
 
         public static void Info(string phase, string msg)
         {
-            Out.Segs(false,
+            Out.Segs(
                 new Seg(ConsoleColor.DarkGray, "          "),
                 new Seg(ConsoleColor.DarkGray, $"{phase,-8} "),
                 new Seg(ConsoleColor.DarkGray, "       "),
@@ -91,8 +91,8 @@ namespace RadiusTest
         public static void PrintSummary()
         {
             string[] allPhases = { "INIT", "RESOLVE", "CONNECT", "TLS", "BUILD", "SEND", "RECV", "VERIFY", "RESULT" };
-            Out.Blank(false);
-            Out.Line(false, ConsoleColor.Cyan, "================ プロトコル進行状況 ================");
+            Out.Blank();
+            Out.Line(ConsoleColor.Cyan, "================ プロトコル進行状況 ================");
 
             int completed = 0;
             string? stoppedAt = null;
@@ -108,7 +108,7 @@ namespace RadiusTest
 
                 if (match == null)
                 {
-                    Out.Segs(false,
+                    Out.Segs(
                         new Seg(ConsoleColor.DarkGray, $" {i + 1,2}. {p,-8} "),
                         new Seg(ConsoleColor.DarkGray, "[ -- ]（未到達）")
                     );
@@ -116,7 +116,7 @@ namespace RadiusTest
                 }
                 else if (match.State == PState.Skip)
                 {
-                    Out.Segs(false,
+                    Out.Segs(
                         new Seg(ConsoleColor.DarkGray, $" {i + 1,2}. {p,-8} "),
                         new Seg(ConsoleColor.DarkGray, "[N/A ] "),
                         new Seg(ConsoleColor.DarkGray, match.Msg)
@@ -139,7 +139,7 @@ namespace RadiusTest
                         sumSegs.Add(new Seg(ConsoleColor.Cyan, $"[{match.Flow,-22}] "));
                     }
                     sumSegs.Add(new Seg(ConsoleColor.Gray, match.Msg));
-                    Out.Segs(false, sumSegs.ToArray());
+                    Out.Segs(sumSegs.ToArray());
                     if (match.State == PState.Ok || match.State == PState.Warn) completed++;
                     else if (stoppedAt == null) stoppedAt = p;
                 }
@@ -147,13 +147,13 @@ namespace RadiusTest
 
             if (completed == allPhases.Length)
             {
-                Out.Line(false, ConsoleColor.Green, " 進行状況: 全 9 フェーズが完了しました。");
+                Out.Line(ConsoleColor.Green, " 進行状況: 全 9 フェーズが完了しました。");
             }
             else
             {
-                Out.Line(false, ConsoleColor.Yellow, $" 進行状況: {completed}/9 フェーズ完了、{stoppedAt} で停止しました。");
+                Out.Line(ConsoleColor.Yellow, $" 進行状況: {completed}/9 フェーズ完了、{stoppedAt} で停止しました。");
             }
-            Out.Line(false, ConsoleColor.Cyan, "===================================================");
+            Out.Line(ConsoleColor.Cyan, "===================================================");
         }
     }
 }

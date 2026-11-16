@@ -60,12 +60,7 @@ namespace RadiusTest
             }
 
             // TLS 設定 (TLS使用時のみ反映、未使用時は完全に無視)
-            bool isEap = cmbEap.SelectedIndex > 0;
-            string? eapType = isEap ? cmbEap.SelectedItem?.ToString() : null;
-            bool isGtcPlain = isEap && eapType != null && eapType.StartsWith("EAP-GTC");
-            bool usesTls = rbRadSec.Checked || (isEap && !isGtcPlain);
-
-            if (usesTls)
+            if (IsTlsSelectedInUi())
             {
                 o.Insecure = chkInsecure.Checked;
                 o.NoNameCheck = chkNoNameCheck.Checked;

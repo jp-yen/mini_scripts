@@ -98,6 +98,8 @@ class MockRadSecServerThread(threading.Thread):
         self.port = port
         self.running = True
         ensure_test_cert(cert_file, key_file)
+        if cert_file != "test_cert.pem" or key_file != "test_key.pem":
+            ensure_test_cert("test_cert.pem", "test_key.pem")
         self.context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         self.context.load_cert_chain(certfile=cert_file, keyfile=key_file)
         self.context.minimum_version = ssl.TLSVersion.TLSv1_2
@@ -245,7 +247,8 @@ TEST_CASES = [
         "mode": "invalid_utf8_control",
         "cmd_extra": [],
         "expect_rc": [0],
-        "desc": "不正UTF-8バイト列やNULL文字・エスケープ文字でデコード例外を起こさず処理"
+        "expect_out": "\\x1b[31mRED",
+        "desc": "不正UTF-8やANSIエスケープシーケンスを無害化(\\x1b)しターミナルインジェクションを防止"
     },
 
     # --- 4. EAP 異常系 & フラグメント爆弾 ---
@@ -344,7 +347,65 @@ TEST_CASES = [
         "expect_out": "想定外の応答コードを受信しました: 99",
         "desc": "未知のRADIUSコード(99)受信時にクラッシュせず警告を出して終了コード1で復帰"
     },
-    # --- 8. RadSec (RADIUS over TLS 1.3 / 1.2 / RFC 6614) ---
+    # --- 6. 近年の主要脆弱性 (BlastRADIUS / CVE-2023-52160 / RFC 2759 / RFC 5080) 攻撃テスト ---
+    {
+        "name": "脆弱性攻撃: BlastRADIUS EAP 応答の Type 80 欠落 (CVE-2024-3596)",
+        "mode": "blastradius_missing_eap_msgauth",
+        "cmd_extra": ["-peap", "-insecure"],
+        "expect_rc": [1],
+        "expect_out": "Message-Authenticator 検証不一致または属性欠落 (RFC 3579 / BlastRADIUS 対策",
+        "desc": "EAP-Message を含む応答に Message-Authenticator(Type 80) がない偽装パケットを検知"
+    },
+    {
+        "name": "脆弱性攻撃: CVE-2023-52160 初期 Identity 直後の偽造 Accept",
+        "mode": "cve_2023_52160_early_accept",
+        "cmd_extra": ["-peap", "-insecure"],
+        "expect_rc": [1],
+        "expect_out": "脆弱性検知 (CVE-2023-52160)",
+        "desc": "PEAP トンネル開始前の初期 Identity 応答に対する偽造 Access-Accept をバイパス攻撃として拒否"
+    },
+    {
+        "name": "脆弱性攻撃: CVE-2023-52160 TLS ハンドシェイク途中の偽造 EAP-Success",
+        "mode": "cve_2023_52160_mid_handshake",
+        "cmd_extra": ["-peap", "-insecure"],
+        "expect_rc": [1],
+        "expect_out": "脆弱性検知 (CVE-2023-52160)",
+        "desc": "TLS ClientHello 送信直後 (トンネル未確立・内部認証未実施) の偽造 EAP-Success を拒否"
+    },
+    {
+        "name": "脆弱性攻撃: MS-CHAPv2 偽サーバー署名 (S=) による相互認証バイパス",
+        "mode": "mschap2_fake_server",
+        "cmd_extra": ["-mschapv2"],
+        "expect_rc": [1],
+        "expect_out": "MS-CHAPv2 相互認証 (RFC 2759) に失敗したため Access-Accept を拒否",
+        "desc": "偽造された MS-CHAP2-Success (S=0000...) を持つ Access-Accept を相互認証失敗として拒否"
+    },
+    {
+        "name": "脆弱性対策: 複数往復での Request Authenticator 毎回乱数更新 (RFC 5080)",
+        "mode": "req_auth_uniqueness_check",
+        "cmd_extra": ["-gtc"],
+        "expect_rc": [0],
+        "expect_out": "EAP-GTC 認証成功: Access-Accept",
+        "desc": "複数ラウンドの通信で毎回新しい乱数 Request Authenticator が生成され使い回されないことを検証"
+    },
+
+    {
+        "name": "正常系: PEAP フルハンドシェイク & Phase 2 完了 (Access-Accept)",
+        "mode": "peap_full_valid",
+        "cmd_extra": ["-peap", "-insecure"],
+        "expect_rc": [0],
+        "expect_out": "PEAP 認証成功: Access-Accept",
+        "desc": "PEAP TLS トンネル確立→内部認証→Result-TLV 完了後に Access-Accept で正常終了"
+    },
+    {
+        "name": "不具合対策: PEAP Phase 2 完了後の Access-Accept 未受信拒否",
+        "mode": "peap_missing_final_accept",
+        "cmd_extra": ["-peap", "-insecure"],
+        "expect_rc": [1],
+        "expect_out": "Access-Accept 未受信",
+        "desc": "Phase 2 完了後にサーバーが Access-Accept を返さない場合に成功扱いせず終了コード 1 で失敗"
+    },
+    # --- 7. RadSec (RADIUS over TLS 1.3 / 1.2 / RFC 6614) ---
     {
         "name": "RadSec: 正常系 Access-Accept (TLS 1.3)",
         "mode": "valid_accept",
@@ -364,14 +425,26 @@ TEST_CASES = [
         "desc": "RadSec (TCP/TLS 1.3) での正常な Access-Reject ハンドリング"
     },
     {
-        "name": "RadSec: CA証明書明示検証 (-cacert)",
+        "name": "RadSec: CA証明書明示検証 (-cacert CustomRootTrust)",
         "mode": "valid_accept",
         "proto": "radsec",
         "host": "localhost",
         "cmd_extra": ["-cacert", "test_cert.pem"],
         "expect_rc": [0],
         "expect_out": "認証成功: Access-Accept",
-        "desc": "-insecure なしで -cacert によるルート検証を通過し認証成功"
+        "desc": "-insecure なしで -cacert による厳格な CustomRootTrust 検証を通過し認証成功"
+    },
+    {
+        "name": "脆弱性攻撃: 別CA証明書指定時の偽サーバー証明書拒絶 (-cacert 不一致)",
+        "mode": "valid_accept",
+        "proto": "radsec",
+        "host": "localhost",
+        "server_cert": "rogue_cert.pem",
+        "server_key": "rogue_key.pem",
+        "cmd_extra": ["-cacert", "test_cert.pem"],
+        "expect_rc": [3],
+        "expect_out": "TLS ハンドシェイクに失敗しました",
+        "desc": "-cacert で指定した信頼CAと異なる偽サーバー証明書(rogue_cert)を CustomRootTrust で確実に拒絶"
     },
     {
         "name": "RadSec: TLS 1.2 強制ハンドシェイク (-tls 1.2)",
@@ -420,7 +493,9 @@ def main():
         # 1. サーバー起動
         if is_radsec:
             target_port = tc.get("port", RADSEC_PORT)
-            server = MockRadSecServerThread(mode, port=target_port)
+            s_cert = tc.get("server_cert", "test_cert.pem")
+            s_key = tc.get("server_key", "test_key.pem")
+            server = MockRadSecServerThread(mode, port=target_port, cert_file=s_cert, key_file=s_key)
             server.start()
             time.sleep(0.08)
             server_host = tc.get("host", SERVER_IP)
@@ -482,6 +557,13 @@ def main():
         line = f"{pad_str(name, col1_w)} | {pad_str(status, col2_w, 'center')} | {pad_str(rc, col3_w, 'center')} | {pad_str(str(exp), col4_w, 'center')} | {pad_str(el, col5_w, 'right')}"
         print(line)
     print("=" * total_w)
+
+    for tmp_f in ("rogue_cert.pem", "rogue_key.pem"):
+        if os.path.exists(tmp_f):
+            try:
+                os.remove(tmp_f)
+            except Exception:
+                pass
 
     if all_passed:
         print(f"[SUCCESS] 全 {len(TEST_CASES)} ケースの異常系・過酷ファジングテストに完全合格しました！")
