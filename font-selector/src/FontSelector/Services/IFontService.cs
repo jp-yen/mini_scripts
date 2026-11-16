@@ -18,4 +18,11 @@ public interface IFontService
     Task<IReadOnlyList<FontFamilyInfo>> GetAllFontsAsync(
         IProgress<(int current, int total, string fontName, int phase)>? progress = null,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Loads uninstalled font files (.ttf, .otf, .ttc, .otc) temporarily from disk.
+    /// </summary>
+    Task<IReadOnlyList<FontFamilyInfo>> LoadLocalFontFilesAsync(
+        IEnumerable<string> filePaths,
+        CancellationToken cancellationToken = default);
 }

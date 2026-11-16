@@ -231,9 +231,7 @@
 
                             <!-- [2行目-右] 傾き (slnt: バリアブルフォント対応時のみ有効) -->
                             <Grid Grid.Row="1" Grid.Column="2" Margin="0,1"
-                                  IsEnabled="{Binding Preview.HasSlantAxis}"
-                                  Opacity="{Binding Preview.HasSlantAxis, Converter={x:Null}}"
-                                  ToolTip="{Binding Preview.HasSlantAxis, Converter={x:Null}}">
+                                  IsEnabled="{Binding Preview.HasSlantAxis}">
                                 <Grid.Style>
                                     <Style TargetType="Grid">
                                         <Style.Triggers>
@@ -285,7 +283,7 @@
                             <Button Style="{DynamicResource MiniButton}"
                                     Content="😀 絵文字の文例"
                                     Command="{Binding Preview.ApplyEmojiSampleTextCommand}"
-                                    ToolTip="Unicode 1.1〜17.0までのバージョン別絵文字・スキントーン・最新文字の文例を表示します"
+                                    ToolTip="Unicode 1.1〜18.0までのバージョン別絵文字・スキントーン・最新文字の文例を表示します"
                                     Margin="0,0,6,0" VerticalAlignment="Center" />
                             <Button Style="{DynamicResource MiniButton}"
                                     Content="⚡ Nerd Fonts の文例"

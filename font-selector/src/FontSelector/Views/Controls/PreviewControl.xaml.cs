@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using System.IO;
 using System.Threading.Tasks;
 using System.Windows;
@@ -11,7 +12,10 @@ namespace FontSelector.Views.Controls;
 
 public partial class PreviewControl : UserControl
 {
+    private const string LocalFontHostPrefix = "https://localfonts.app/";
+    private readonly Dictionary<string, string> _localFontPaths = new(StringComparer.Ordinal);
     private bool _isWebViewReady;
+    private bool _isInitializing;
 
     public PreviewControl()
     {
@@ -22,6 +26,8 @@ public partial class PreviewControl : UserControl
 
     private async void OnLoaded(object sender, RoutedEventArgs e)
     {
+        if (_isWebViewReady || _isInitializing) return;
+        _isInitializing = true;
         await InitializeWebViewAsync();
     }
 
@@ -60,6 +66,9 @@ public partial class PreviewControl : UserControl
             PreviewWebView.CoreWebView2.Settings.AreDevToolsEnabled = false;
             PreviewWebView.CoreWebView2.Settings.IsStatusBarEnabled = false;
 
+            PreviewWebView.CoreWebView2.AddWebResourceRequestedFilter($"{LocalFontHostPrefix}*", CoreWebView2WebResourceContext.All);
+            PreviewWebView.CoreWebView2.WebResourceRequested += OnWebResourceRequested;
+
             PreviewWebView.NavigationCompleted += (s, e) =>
             {
                 _isWebViewReady = true;
@@ -73,6 +82,32 @@ public partial class PreviewControl : UserControl
         {
             System.Diagnostics.Debug.WriteLine($"WebView2 initialization failed: {ex.Message}");
         }
+    }
+
+    private void OnWebResourceRequested(object? sender, CoreWebView2WebResourceRequestedEventArgs e)
+    {
+        if (PreviewWebView.CoreWebView2 is null) return;
+
+        var uri = e.Request.Uri;
+        if (!uri.StartsWith(LocalFontHostPrefix, StringComparison.Ordinal)) return;
+
+        var alias = uri[LocalFontHostPrefix.Length..];
+        if (!_localFontPaths.TryGetValue(alias, out var filePath) || !File.Exists(filePath)) return;
+
+        var ext = Path.GetExtension(filePath).ToLowerInvariant();
+        var contentType = ext switch
+        {
+            ".otf" => "font/otf",
+            ".ttc" or ".otc" => "font/collection",
+            _ => "font/ttf"
+        };
+
+        var stream = new MemoryStream(File.ReadAllBytes(filePath));
+        e.Response = PreviewWebView.CoreWebView2.Environment.CreateWebResourceResponse(
+            stream,
+            200,
+            "OK",
+            $"Content-Type: {contentType}\r\nAccess-Control-Allow-Origin: *");
     }
 
     private void OnViewModelPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
@@ -117,9 +152,19 @@ public partial class PreviewControl : UserControl
 
         var familyName = vm.SelectedTypeface?.FamilyName;
         var displayName = vm.SelectedTypeface?.DisplayName;
+        string? localFontAlias = null;
+        string? localFontUrl = null;
 
         string fontCss;
-        if (string.IsNullOrEmpty(familyName))
+        if (vm.SelectedTypeface is { IsLocalFile: true, LocalFontAlias: not null } localTf &&
+            !string.IsNullOrEmpty(localTf.FilePath))
+        {
+            _localFontPaths[localTf.LocalFontAlias] = localTf.FilePath;
+            localFontAlias = localTf.LocalFontAlias;
+            localFontUrl = $"{LocalFontHostPrefix}{localTf.LocalFontAlias}";
+            fontCss = $"\"{localTf.LocalFontAlias}\"";
+        }
+        else if (string.IsNullOrEmpty(familyName))
         {
             fontCss = "sans-serif";
         }
@@ -149,15 +194,16 @@ public partial class PreviewControl : UserControl
         var varSettingsList = new List<string>();
         if (hasWghtAxis)
         {
-            varSettingsList.Add($"\"wght\" {fontWeight:F0}");
+            varSettingsList.Add($"\"wght\" {fontWeight.ToString("F0", CultureInfo.InvariantCulture)}");
         }
 
         double scaleX;
         string fontStretch = "100%";
         if (hasWdthAxis)
         {
-            varSettingsList.Add($"\"wdth\" {vm.Preview.WidthScale:F0}");
-            fontStretch = $"{vm.Preview.WidthScale:F0}%";
+            var widthStr = vm.Preview.WidthScale.ToString("F0", CultureInfo.InvariantCulture);
+            varSettingsList.Add($"\"wdth\" {widthStr}");
+            fontStretch = $"{widthStr}%";
             scaleX = 1.0; // フォント自身のネイティブ軸で字幅と文字送りを調整
         }
         else
@@ -178,11 +224,12 @@ public partial class PreviewControl : UserControl
         string fontStyle;
         if (Math.Abs(vm.Preview.SlantAngle) > 0.01)
         {
-            fontStyle = $"oblique {vm.Preview.SlantAngle:F1}deg";
+            var angleStr = vm.Preview.SlantAngle.ToString("F1", CultureInfo.InvariantCulture);
+            fontStyle = $"oblique {angleStr}deg";
             if (hasSlntAxis)
             {
                 // OpenType slnt 軸は右傾斜が負値
-                varSettingsList.Add($"\"slnt\" {-vm.Preview.SlantAngle:F1}");
+                varSettingsList.Add($"\"slnt\" {(-vm.Preview.SlantAngle).ToString("F1", CultureInfo.InvariantCulture)}");
             }
         }
         else if (isItalic)
@@ -202,7 +249,7 @@ public partial class PreviewControl : UserControl
         var bgColor = "transparent";
 
         var script = PreviewHtmlBuilder.BuildUpdateStylesScript(
-            fontCss, fontSize, fontWeight, fontStyle, scaleX, textColor, bgColor, fontVariationSettings, fontStretch);
+            fontCss, fontSize, fontWeight, fontStyle, scaleX, textColor, bgColor, fontVariationSettings, fontStretch, localFontAlias, localFontUrl);
 
         _ = PreviewWebView.ExecuteScriptAsync(script);
     }

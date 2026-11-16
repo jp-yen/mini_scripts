@@ -21,7 +21,7 @@ public static class SampleTextProvider
         "🤣🤤🤢🤧🤠🤡🤥🥞🥓🥐🥑🦆🦇🦉🦊🦋🦖🥩\n" +
         "🥰🥵🥶🥳🥺🦹🦝🦙🦛🧁🧂🦮🦯🦼🦽🪐🦩🦥\n" +
         "🥲🥸🤌🫀🫁🥷🦤🦭🫠🫢🫣🫡🫥🫦🫧🫶🫘\n" +
-        "🫨🩷🪿🧑‍💻🍋‍🟩🙂‍↕️🧑‍🧑‍🧒👩‍❤️‍👨👨‍👩‍👧‍👦👩‍❤️‍💋‍👨🏳️‍🌈🫪🫯🫍🫈🪊🛘🪎";
+        "🫨🩷🪿🧑‍💻🍋‍🟩🙂‍↕️🧑‍🧑‍🧒👩‍❤️‍👨👨‍👩‍👧‍👦👩‍❤️‍💋‍👨🏳️‍🌈🫪🫯🫍🫈🪊🛘🪎🫫🫌";
 
     private static readonly Dictionary<string, string> LanguageSampleTexts = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -36,13 +36,13 @@ public static class SampleTextProvider
                                                "fi fl ff ffi ffl ft st ct | == != <= >= => -> --> <-> := <!--\n" +
                                                "Åå Øø Ææ Œœ Þþ Ðð Çç Łł Šš Žž Ññ ĳ ß ẞ ¿¡\n" +
                                                "0123456789 0OØ ½ ¼ ¾ ¹²³ $ € £ ¥ ₹ ₽ — – “curly” ‘quotes’ «»",
-        ["韓国語"] = "나랏말이 중국과 달라 한자와는 서로 통하지 아니하여,\n백성이 말하고자 하는 バ가 있어도 뜻을 펴지 못한다.\n0123456789\nThe quick brown fox jumps over the lazy dog.",
+        ["韓国語"] = "나랏말이 중국과 달라 한자와는 서로 통하지 아니하여,\n백성이 말하고자 하는 바가 있어도 뜻을 펴지 못한다.\n0123456789\nThe quick brown fox jumps over the lazy dog.",
         ["中国語 (簡体)"] = "欢迎来到中国，请点击链接查看详细信息。\n我们随时为您提供优质的专业服务与帮助。\n0123456789\nThe quick brown fox jumps over the lazy dog.",
         ["中国語 (繁体)"] = "歡迎來到臺灣，請點擊連結查看詳細資訊。\n我們隨時為您提供優質的專業服務與協助。\n0123456789\nThe quick brown fox jumps over the lazy dog.",
         ["キリル文字"] = "В человеке всё должно быть прекрасно:\nи лицо, и одежда, и душа, и мысли.\n0123456789\nThe quick brown fox jumps over the lazy dog.",
         ["ギリシャ文字"] = "Ξεσκεπάζω την ψυχοφθόρα βδελυγμία.\nΔιατηρώντας αναλλοίωτη την κλασική μορφή της γλώσσας.\n0123456789\nThe quick brown fox jumps over the lazy dog.",
         ["アラビア文字"] = "نص حكيم له سر قاطع وذو شأن عظيم مكتوب على ثوب أخضر ومغلف بجلد.\nأبجد هوز حطي كلمن سعفص قرشت ثخذ ضظغ\n0123456789\nThe quick brown fox jumps over the lazy dog.",
-        ["ヘブライ文字"] = "דג סקרן שט בים מאוכזב ולפתע מצא חברה.\nאיך בלconnection תפסה גשם חם עם כדור קטן?\n0123456789\nThe quick brown fox jumps over the lazy dog.",
+        ["ヘブライ文字"] = "דג סקרן שט בים מאוכזב ולפתע מצא חברה.\nאיך בלשית תפסה גשם חם עם כדור קטן?\n0123456789\nThe quick brown fox jumps over the lazy dog.",
         ["タイ文字"] = "เป็นมนุษย์สุดประเสริฐเลิศคุณค่า กว่าบรรดาฝูงสัตว์เดรัจฉาน\nจงฝึกตนให้เป็นคนดีมีปัญญา รู้รักษาตัวรอดเป็นยอดดี\n0123456789\nThe quick brown fox jumps over the lazy dog.",
         ["デーヴァナーガリー"] = "ऋषियों को सताने वाले दुष्ट राक्षसों के राजा रावण का सर्वनाश राम ने किया।\nसत्यमेव जयते नानृतं सत्येन पन्था विततो देवयानः।\n0123456789\nThe quick brown fox jumps over the lazy dog.",
         ["ベンガル文字"] = "কালো মেঘের কোলে কোলে হাসছে সকাল বেলা।\nসকলের তরে সকলে আমরা, প্রত্যেকে আমরা পরের তরে।\n0123456789\nThe quick brown fox jumps over the lazy dog.",

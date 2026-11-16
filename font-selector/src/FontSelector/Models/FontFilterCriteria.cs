@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 
 namespace FontSelector.Models;
@@ -23,17 +24,17 @@ public enum FontFilterType
 public class FontFilterCriteria
 {
     public string SearchText { get; set; } = string.Empty;
-    public string SelectedWeight { get; set; } = "すべて";
-    public string SelectedStyle { get; set; } = "すべて";
-    public string SelectedStretch { get; set; } = "すべて";
-    public string SelectedLanguage { get; set; } = "すべて";
-    public string SelectedSpacing { get; set; } = "すべて";
-    public string SelectedVendor { get; set; } = "すべて";
-    public string SelectedCategory { get; set; } = "すべて";
-    public string SelectedFileFormat { get; set; } = "すべて";
-    public string SelectedOutlineFormat { get; set; } = "すべて";
-    public string SelectedInstallType { get; set; } = "すべて";
-    public string SelectedCharSet { get; set; } = "すべて";
+    public string SelectedWeight { get; set; } = FontLabels.All;
+    public string SelectedStyle { get; set; } = FontLabels.All;
+    public string SelectedStretch { get; set; } = FontLabels.All;
+    public string SelectedLanguage { get; set; } = FontLabels.All;
+    public string SelectedSpacing { get; set; } = FontLabels.All;
+    public string SelectedVendor { get; set; } = FontLabels.All;
+    public string SelectedCategory { get; set; } = FontLabels.All;
+    public string SelectedFileFormat { get; set; } = FontLabels.All;
+    public string SelectedOutlineFormat { get; set; } = FontLabels.All;
+    public string SelectedInstallType { get; set; } = FontLabels.All;
+    public string SelectedCharSet { get; set; } = FontLabels.All;
     public bool FilterNerdFonts { get; set; }
     public bool FilterLigatures { get; set; }
     public bool FilterSlashedZero { get; set; }
@@ -51,10 +52,14 @@ public class FontFilterCriteria
         return fonts.Where(f => terms.All(term =>
             f.FamilyName.Contains(term, StringComparison.OrdinalIgnoreCase) ||
             f.AllFamilyNames.Any(n => n.Contains(term, StringComparison.OrdinalIgnoreCase)) ||
-            (f.Vendor?.Contains(term, StringComparison.OrdinalIgnoreCase) == true)));
+            (f.Vendor?.Contains(term, StringComparison.OrdinalIgnoreCase) == true) ||
+            f.Typefaces.Any(tf =>
+                tf.DisplayName.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+                (!string.IsNullOrEmpty(tf.FilePath) && Path.GetFileName(tf.FilePath).Contains(term, StringComparison.OrdinalIgnoreCase)) ||
+                (!string.IsNullOrEmpty(tf.Vendor) && tf.Vendor.Contains(term, StringComparison.OrdinalIgnoreCase)))));
     }
 
-    private static bool IsFiltered(string? value) => !string.IsNullOrWhiteSpace(value) && value != "すべて";
+    private static bool IsFiltered(string? value) => FontLabels.IsFiltered(value);
 
     public bool MatchesFamily(FontFamilyInfo fam, FontFilterType skipFilter = FontFilterType.None)
     {
@@ -62,6 +67,33 @@ public class FontFilterCriteria
         if (skipFilter != FontFilterType.Category && IsFiltered(SelectedCategory) && fam.Category != SelectedCategory) return false;
         
         return fam.Typefaces.Any(tf => MatchesTypeface(tf, skipFilter));
+    }
+
+    public static bool MatchesCharSet(TypefaceInfo tf, string? charSet) => charSet switch
+    {
+        FontLabels.CharSetJis1 => tf.HasJisLevel1,
+        FontLabels.CharSetJis2 => tf.HasJisLevel2,
+        FontLabels.CharSetJis34 => tf.HasJisLevel3And4,
+        FontLabels.CharSetEmoji => tf.HasEmoji,
+        _ => true
+    };
+
+    /// <summary>
+    /// ファミリー内の書体を段階的に絞り込むための条件を優先度順に列挙します。
+    /// （言語 → 文字セット → 機能 → スタイル → 太さ → 字幅）
+    /// </summary>
+    public IEnumerable<Func<TypefaceInfo, bool>> GetTypefacePreferencePredicates()
+    {
+        if (IsFiltered(SelectedLanguage)) yield return tf => tf.Languages.Contains(SelectedLanguage);
+        if (IsFiltered(SelectedCharSet)) yield return tf => MatchesCharSet(tf, SelectedCharSet);
+        if (FilterNerdFonts) yield return tf => tf.HasNerdFonts;
+        if (FilterLigatures) yield return tf => tf.HasLigatures;
+        if (FilterSlashedZero) yield return tf => tf.HasSlashedZero;
+        if (FilterVariableFont) yield return tf => tf.IsVariableFont;
+        if (FilterIvs) yield return tf => tf.HasIvs;
+        if (IsFiltered(SelectedStyle)) yield return tf => tf.Style.ToString() == SelectedStyle;
+        if (IsFiltered(SelectedWeight)) yield return tf => tf.WeightDisplay == SelectedWeight;
+        if (IsFiltered(SelectedStretch)) yield return tf => tf.Stretch.ToString() == SelectedStretch;
     }
 
     public bool MatchesTypeface(TypefaceInfo tf, FontFilterType skipFilter = FontFilterType.None)
@@ -74,18 +106,7 @@ public class FontFilterCriteria
         if (skipFilter != FontFilterType.FileFormat && IsFiltered(SelectedFileFormat) && tf.FileFormat != SelectedFileFormat) return false;
         if (skipFilter != FontFilterType.OutlineFormat && IsFiltered(SelectedOutlineFormat) && tf.OutlineFormat != SelectedOutlineFormat) return false;
         if (skipFilter != FontFilterType.InstallType && IsFiltered(SelectedInstallType) && tf.InstallType != SelectedInstallType) return false;
-        if (skipFilter != FontFilterType.CharSet && IsFiltered(SelectedCharSet))
-        {
-            var matchCharSet = SelectedCharSet switch
-            {
-                "JIS第1水準 (常用漢字)" or "JIS第1水準" => tf.HasJisLevel1,
-                "JIS第2水準 (人名・旧字)" or "JIS第2水準" => tf.HasJisLevel2,
-                "JIS第3・第4水準 (JIS2004)" or "JIS第3・第4水準" => tf.HasJisLevel3And4,
-                "絵文字 (Emoji)" or "絵文字" => tf.HasEmoji,
-                _ => true
-            };
-            if (!matchCharSet) return false;
-        }
+        if (skipFilter != FontFilterType.CharSet && IsFiltered(SelectedCharSet) && !MatchesCharSet(tf, SelectedCharSet)) return false;
         
         if (FilterNerdFonts && !tf.HasNerdFonts) return false;
         if (FilterLigatures && !tf.HasLigatures) return false;

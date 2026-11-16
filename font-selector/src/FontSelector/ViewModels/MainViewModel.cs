@@ -55,7 +55,6 @@ public partial class MainViewModel : ObservableObject
 
     [ObservableProperty] private ObservableCollection<FontFamilyInfo> _filteredFamilies = [];
     [ObservableProperty] private FontFamilyInfo? _selectedFamily;
-    [ObservableProperty] private ObservableCollection<TypefaceInfo> _filteredTypefaces = [];
     [ObservableProperty] private TypefaceInfo? _selectedTypeface;
 
     public MainViewModel(IFontService fontService, IThemeService themeService)
@@ -170,6 +169,63 @@ public partial class MainViewModel : ObservableObject
         }
     }
 
+    private static readonly HashSet<string> SupportedFontExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".ttf", ".otf", ".ttc", ".otc"
+    };
+
+    public static bool IsSupportedFontFile(string? path)
+        => !string.IsNullOrWhiteSpace(path) && SupportedFontExtensions.Contains(System.IO.Path.GetExtension(path));
+
+    /// <summary>
+    /// 未インストールのフォントファイル（.ttf / .otf / .ttc / .otc）を一時的に読み込み、一覧に追加して選択します。
+    /// </summary>
+    public async Task LoadLocalFontsAsync(IEnumerable<string> filePaths)
+    {
+        var loadedFamilies = await _fontService.LoadLocalFontFilesAsync(filePaths);
+        if (loadedFamilies.Count == 0)
+        {
+            StatusText = "⚠️ フォントファイルを読み込めませんでした。";
+            return;
+        }
+
+        var loadedPaths = loadedFamilies
+            .Select(f => f.FilePath)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        var updatedList = new List<FontFamilyInfo>(loadedFamilies);
+        updatedList.AddRange(AllFonts.Where(f => !(f.DefaultTypeface.IsLocalFile && loadedPaths.Contains(f.FilePath))));
+
+        AllFonts = updatedList;
+        TotalFamilyCount = AllFonts.Count;
+        TotalTypefaceCount = AllFonts.Sum(f => f.Typefaces.Count);
+        TotalFontCount = TotalTypefaceCount;
+
+        ApplyFilters();
+
+        var firstLoaded = loadedFamilies[0];
+        var matchedInFiltered = FilteredFamilies.FirstOrDefault(f =>
+            f.DefaultTypeface.IsLocalFile &&
+            string.Equals(f.FilePath, firstLoaded.FilePath, StringComparison.OrdinalIgnoreCase));
+
+        if (matchedInFiltered is null)
+        {
+            Filters.ClearFiltersCommand.Execute(null);
+            matchedInFiltered = FilteredFamilies.FirstOrDefault(f =>
+                f.DefaultTypeface.IsLocalFile &&
+                string.Equals(f.FilePath, firstLoaded.FilePath, StringComparison.OrdinalIgnoreCase));
+        }
+
+        if (matchedInFiltered is not null)
+        {
+            SelectedFamily = matchedInFiltered;
+        }
+
+        StatusText = loadedFamilies.Count == 1
+            ? $"📂 一時フォントを読み込みました: {firstLoaded.FamilyName}"
+            : $"📂 {loadedFamilies.Count} 件の一時フォントを読み込みました";
+    }
+
     // ═══════════════════════════════════════════════════════
     // フィルタリング処理
     // ═══════════════════════════════════════════════════════
@@ -217,8 +273,7 @@ public partial class MainViewModel : ObservableObject
                 FilteredFamilies = new ObservableCollection<FontFamilyInfo>(filtered);
             }
             FilteredFamilyCount = filtered.Count;
-            FilteredFontCount = filtered.Sum(f => f.Typefaces.Count);
-            FilteredTypefaces = new ObservableCollection<TypefaceInfo>(filtered.Select(f => f.DefaultTypeface));
+            FilteredFontCount = filtered.Sum(f => f.Typefaces.Count(tf => criteria.MatchesTypeface(tf)));
             StatusText = $"該当: {FilteredFamilyCount} ファミリー ({FilteredFontCount} 書体) / 全 {TotalFamilyCount} ファミリー ({TotalTypefaceCount} 書体)";
 
             FontFamilyInfo? nextFamily = null;
@@ -258,35 +313,50 @@ public partial class MainViewModel : ObservableObject
             UpdateDropdown(baseList, criteria, FontFilterType.Stretch,
                 fam => fam.Typefaces.Where(tf => criteria.MatchesTypeface(tf, FontFilterType.Stretch)).Select(tf => tf.Stretch.ToString()),
                 Filters.AvailableStretches,
-                v => Filters.AvailableStretches = v);
+                v => Filters.AvailableStretches = v,
+                Filters.SelectedStretch);
 
             UpdateDropdown(baseList, criteria, FontFilterType.Language,
                 fam => fam.Typefaces.Where(tf => criteria.MatchesTypeface(tf, FontFilterType.Language)).SelectMany(tf => tf.Languages),
                 Filters.AvailableLanguages,
-                v => Filters.AvailableLanguages = v);
+                v => Filters.AvailableLanguages = v,
+                Filters.SelectedLanguage);
 
             UpdateDropdown(baseList, criteria, FontFilterType.Spacing,
                 fam => fam.Typefaces.Where(tf => criteria.MatchesTypeface(tf, FontFilterType.Spacing)).Select(tf => tf.Spacing),
                 Filters.AvailableSpacings,
-                v => Filters.AvailableSpacings = v, skipEmpty: true);
+                v => Filters.AvailableSpacings = v,
+                Filters.SelectedSpacing, skipEmpty: true);
 
-            UpdateDropdownSingle(baseList, criteria, FontFilterType.Vendor, fam => fam.Vendor, Filters.AvailableVendors, v => Filters.AvailableVendors = v, skipEmpty: true);
-            UpdateDropdownSingle(baseList, criteria, FontFilterType.Category, fam => fam.Category, Filters.AvailableCategories, v => Filters.AvailableCategories = v, skipEmpty: true);
+            UpdateDropdown(baseList, criteria, FontFilterType.Vendor,
+                fam => [fam.Vendor],
+                Filters.AvailableVendors,
+                v => Filters.AvailableVendors = v,
+                Filters.SelectedVendor, skipEmpty: true);
+
+            UpdateDropdown(baseList, criteria, FontFilterType.Category,
+                fam => [fam.Category],
+                Filters.AvailableCategories,
+                v => Filters.AvailableCategories = v,
+                Filters.SelectedCategory, skipEmpty: true);
 
             UpdateDropdown(baseList, criteria, FontFilterType.FileFormat,
                 fam => fam.Typefaces.Where(tf => criteria.MatchesTypeface(tf, FontFilterType.FileFormat)).Select(tf => tf.FileFormat),
                 Filters.AvailableFileFormats,
-                v => Filters.AvailableFileFormats = v, skipEmpty: true);
+                v => Filters.AvailableFileFormats = v,
+                Filters.SelectedFileFormat, skipEmpty: true);
 
             UpdateDropdown(baseList, criteria, FontFilterType.OutlineFormat,
                 fam => fam.Typefaces.Where(tf => criteria.MatchesTypeface(tf, FontFilterType.OutlineFormat)).Select(tf => tf.OutlineFormat),
                 Filters.AvailableOutlineFormats,
-                v => Filters.AvailableOutlineFormats = v, skipEmpty: true);
+                v => Filters.AvailableOutlineFormats = v,
+                Filters.SelectedOutlineFormat, skipEmpty: true);
 
             UpdateDropdown(baseList, criteria, FontFilterType.InstallType,
                 fam => fam.Typefaces.Where(tf => criteria.MatchesTypeface(tf, FontFilterType.InstallType)).Select(tf => tf.InstallType),
                 Filters.AvailableInstallTypes,
-                v => Filters.AvailableInstallTypes = v, skipEmpty: true);
+                v => Filters.AvailableInstallTypes = v,
+                Filters.SelectedInstallType, skipEmpty: true);
         }
         finally
         {
@@ -300,16 +370,9 @@ public partial class MainViewModel : ObservableObject
             .SelectMany(fam => fam.Typefaces.Where(tf => criteria.MatchesTypeface(tf, FontFilterType.Weight)))
             .GroupBy(tf => tf.WeightDisplay)
             .OrderBy(g => g.First().Weight.ToOpenTypeWeight())
-            .Select(g => g.Key)
-            .ToList();
-        
-        var targetList = new List<string> { FilterViewModel.AllOption };
-        targetList.AddRange(availableWeights);
+            .Select(g => g.Key);
 
-        if (!Filters.AvailableWeights.SequenceEqual(targetList))
-        {
-            Filters.AvailableWeights = new ObservableCollection<string>(targetList);
-        }
+        ApplyDropdownOptions(availableWeights, Filters.AvailableWeights, v => Filters.AvailableWeights = v, Filters.SelectedWeight);
     }
 
     private void UpdateDropdownStyles(List<FontFamilyInfo> baseList, FontFilterCriteria criteria)
@@ -324,16 +387,9 @@ public partial class MainViewModel : ObservableObject
                 "Italic" => 1,
                 "Oblique" => 2,
                 _ => 3
-            })
-            .ToList();
+            });
 
-        var targetList = new List<string> { FilterViewModel.AllOption };
-        targetList.AddRange(availableStyles);
-
-        if (!Filters.AvailableStyles.SequenceEqual(targetList))
-        {
-            Filters.AvailableStyles = new ObservableCollection<string>(targetList);
-        }
+        ApplyDropdownOptions(availableStyles, Filters.AvailableStyles, v => Filters.AvailableStyles = v, Filters.SelectedStyle);
     }
 
     private static void UpdateDropdown(
@@ -343,42 +399,33 @@ public partial class MainViewModel : ObservableObject
         Func<FontFamilyInfo, IEnumerable<string>> selector,
         ObservableCollection<string> current,
         Action<ObservableCollection<string>> setter,
+        string? currentSelection,
         bool skipEmpty = false)
     {
         var available = baseList.Where(fam => criteria.MatchesFamily(fam, filterType))
             .SelectMany(selector)
             .Where(v => !skipEmpty || (!string.IsNullOrEmpty(v) && v != "不明"))
             .Distinct()
-            .OrderBy(v => v)
-            .ToList();
+            .OrderBy(v => v);
 
-        var targetList = new List<string> { FilterViewModel.AllOption };
-        targetList.AddRange(available);
-
-        if (!current.SequenceEqual(targetList))
-        {
-            setter(new ObservableCollection<string>(targetList));
-        }
+        ApplyDropdownOptions(available, current, setter, currentSelection);
     }
 
-    private static void UpdateDropdownSingle(
-        IEnumerable<FontFamilyInfo> baseList,
-        FontFilterCriteria criteria,
-        FontFilterType filterType,
-        Func<FontFamilyInfo, string> selector,
+    private static void ApplyDropdownOptions(
+        IEnumerable<string> available,
         ObservableCollection<string> current,
         Action<ObservableCollection<string>> setter,
-        bool skipEmpty = false)
+        string? currentSelection)
     {
-        var available = baseList.Where(fam => criteria.MatchesFamily(fam, filterType))
-            .Select(selector)
-            .Where(v => !skipEmpty || (!string.IsNullOrEmpty(v) && v != "不明"))
-            .Distinct()
-            .OrderBy(v => v)
-            .ToList();
-
         var targetList = new List<string> { FilterViewModel.AllOption };
         targetList.AddRange(available);
+
+        if (!string.IsNullOrWhiteSpace(currentSelection) &&
+            currentSelection != FilterViewModel.AllOption &&
+            !targetList.Contains(currentSelection))
+        {
+            targetList.Add(currentSelection);
+        }
 
         if (!current.SequenceEqual(targetList))
         {

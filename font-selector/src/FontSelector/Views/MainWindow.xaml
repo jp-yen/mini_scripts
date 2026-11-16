@@ -12,6 +12,9 @@
         ToolTipService.InitialShowDelay="150"
         ToolTipService.BetweenShowDelay="0"
         Icon="pack://application:,,,/app.ico"
+        AllowDrop="True"
+        DragOver="Window_DragOver"
+        Drop="Window_Drop"
         Loaded="Window_Loaded">
 
     <Grid>
@@ -23,7 +26,7 @@
             <RowDefinition Height="Auto" />  <!-- Status Bar -->
         </Grid.RowDefinitions>
 
-        <controls:SearchBarControl Grid.Row="0" />
+        <controls:SearchBarControl x:Name="SearchBar" Grid.Row="0" />
         <controls:FilterBarControl Grid.Row="1" />
 
         <Grid Grid.Row="2" Margin="12,2,12,2">

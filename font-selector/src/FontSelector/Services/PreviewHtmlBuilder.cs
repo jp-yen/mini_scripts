@@ -108,11 +108,20 @@ public static class PreviewHtmlBuilder
     white-space: pre-wrap;
   }
 </style>
+<style id="local-font-style"></style>
 </head>
 <body>
 <div id="preview-container"></div>
 <script>
   function updateStyles(config) {
+    const localStyle = document.getElementById('local-font-style');
+    if (localStyle) {
+      if (config.localFontAlias && config.localFontUrl) {
+        localStyle.textContent = `@font-face { font-family: "${config.localFontAlias}"; src: url("${config.localFontUrl}"); }`;
+      } else {
+        localStyle.textContent = '';
+      }
+    }
     const root = document.documentElement.style;
     if (config.fontFamily !== undefined) root.setProperty('--font-family', config.fontFamily);
     if (config.fontSize !== undefined) root.setProperty('--font-size', config.fontSize + 'pt');
@@ -158,7 +167,9 @@ public static class PreviewHtmlBuilder
         string textColor,
         string bgColor,
         string fontVariationSettings = "normal",
-        string fontStretch = "100%")
+        string fontStretch = "100%",
+        string? localFontAlias = null,
+        string? localFontUrl = null)
     {
         var data = new
         {
@@ -170,7 +181,9 @@ public static class PreviewHtmlBuilder
             scaleX,
             textColor,
             bgColor,
-            fontVariationSettings
+            fontVariationSettings,
+            localFontAlias,
+            localFontUrl
         };
 
         var json = JsonSerializer.Serialize(data);

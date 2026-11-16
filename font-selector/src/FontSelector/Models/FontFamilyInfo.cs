@@ -17,6 +17,7 @@ public class FontFamilyInfo
 
     private TypefaceInfo? _defaultTypeface;
     private IReadOnlyList<string>? _languages;
+    private string? _samplePreviewText;
 
     public FontFamilyInfo(string familyName, IReadOnlyList<TypefaceInfo> typefaces, string source = "")
     {
@@ -43,6 +44,9 @@ public class FontFamilyInfo
 
     /// <summary>所属書体数の表示（例: "18 書体"）</summary>
     public string TypefaceCountDisplay => $"{Typefaces.Count} 書体";
+
+    /// <summary>一覧用のサンプル文字列（代表書体に未収録の文字は □ で表示）</summary>
+    public string SamplePreviewText => _samplePreviewText ??= DefaultTypeface.FilterUnsupportedChars("AaBbCc あいう");
 
     /// <summary>日本語名・英語名を含む別名コレクション（検索用）</summary>
     public IReadOnlyList<string> AllFamilyNames =>
@@ -71,134 +75,20 @@ public class FontFamilyInfo
 
     /// <summary>
     /// フィルター条件に最も適合する書体をファミリー内から検索して返します。
-    /// 条件指定がない場合は DefaultTypeface を返します。
+    /// 各条件で候補が 0 件になる場合はその条件をスキップし、条件指定がない場合は DefaultTypeface を返します。
     /// </summary>
     public TypefaceInfo FindBestMatchingTypeface(FontFilterCriteria? criteria)
     {
-        if (criteria is null) return DefaultTypeface;
+        if (criteria is null || Typefaces.Count == 0) return DefaultTypeface;
 
-        return FindBestMatchingTypeface(
-            weightFilter: criteria.SelectedWeight,
-            styleFilter: criteria.SelectedStyle,
-            stretchFilter: criteria.SelectedStretch,
-            languageFilter: criteria.SelectedLanguage,
-            charSetFilter: criteria.SelectedCharSet,
-            filterNerdFonts: criteria.FilterNerdFonts,
-            filterLigatures: criteria.FilterLigatures,
-            filterSlashedZero: criteria.FilterSlashedZero,
-            filterVariableFont: criteria.FilterVariableFont,
-            filterIvs: criteria.FilterIvs);
-    }
-
-    /// <summary>
-    /// フィルター条件に最も適合する書体をファミリー内から検索して返します。
-    /// 条件指定がない場合は DefaultTypeface を返します。
-    /// </summary>
-    public TypefaceInfo FindBestMatchingTypeface(
-        string? weightFilter = null,
-        string? styleFilter = null,
-        string? stretchFilter = null,
-        string? languageFilter = null,
-        string? charSetFilter = null,
-        bool filterNerdFonts = false,
-        bool filterLigatures = false,
-        bool filterSlashedZero = false,
-        bool filterVariableFont = false,
-        bool filterIvs = false)
-    {
-        if (Typefaces.Count == 0) return DefaultTypeface;
-
-        IEnumerable<TypefaceInfo> candidates = Typefaces;
-
-        // 1. 言語フィルタ
-        if (!string.IsNullOrEmpty(languageFilter) && languageFilter != "すべて")
+        IReadOnlyList<TypefaceInfo> candidates = Typefaces;
+        foreach (var predicate in criteria.GetTypefacePreferencePredicates())
         {
-            var matched = candidates.Where(t => t.Languages.Contains(languageFilter)).ToList();
+            var matched = candidates.Where(predicate).ToList();
             if (matched.Count > 0) candidates = matched;
         }
 
-        // 2. 文字セットフィルタ
-        if (!string.IsNullOrEmpty(charSetFilter) && charSetFilter != "すべて")
-        {
-            var matched = charSetFilter switch
-            {
-                "JIS第1水準 (常用漢字)" or "JIS第1水準" => candidates.Where(t => t.HasJisLevel1).ToList(),
-                "JIS第2水準 (人名・旧字)" or "JIS第2水準" => candidates.Where(t => t.HasJisLevel2).ToList(),
-                "JIS第3・第4水準 (JIS2004)" or "JIS第3・第4水準" => candidates.Where(t => t.HasJisLevel3And4).ToList(),
-                "絵文字 (Emoji)" or "絵文字" => candidates.Where(t => t.HasEmoji).ToList(),
-                _ => candidates.ToList()
-            };
-            if (matched.Count > 0) candidates = matched;
-        }
-
-        // 3. 各種機能チェックボックス
-        if (filterNerdFonts)
-        {
-            var matched = candidates.Where(typeface => typeface.HasNerdFonts).ToList();
-            if (matched.Count > 0) candidates = matched;
-        }
-        if (filterLigatures)
-        {
-            var matched = candidates.Where(typeface => typeface.HasLigatures).ToList();
-            if (matched.Count > 0) candidates = matched;
-        }
-        if (filterSlashedZero)
-        {
-            var matched = candidates.Where(typeface => typeface.HasSlashedZero).ToList();
-            if (matched.Count > 0) candidates = matched;
-        }
-        if (filterVariableFont)
-        {
-            var matched = candidates.Where(typeface => typeface.IsVariableFont).ToList();
-            if (matched.Count > 0) candidates = matched;
-        }
-        if (filterIvs)
-        {
-            var matched = candidates.Where(typeface => typeface.HasIvs).ToList();
-            if (matched.Count > 0) candidates = matched;
-        }
-
-        // 4. 太さ・スタイル・ストレッチ
-        if (!string.IsNullOrEmpty(styleFilter) && styleFilter != "すべて")
-        {
-            var matched = candidates.Where(typeface => typeface.Style.ToString() == styleFilter).ToList();
-            if (matched.Count > 0) candidates = matched;
-        }
-
-        if (!string.IsNullOrEmpty(weightFilter) && weightFilter != "すべて")
-        {
-            var matched = candidates.Where(typeface => typeface.WeightDisplay == weightFilter).ToList();
-            if (matched.Count > 0) candidates = matched;
-        }
-
-        if (!string.IsNullOrEmpty(stretchFilter) && stretchFilter != "すべて")
-        {
-            var matched = candidates.Where(typeface => typeface.Stretch.ToString() == stretchFilter).ToList();
-            if (matched.Count > 0) candidates = matched;
-        }
-
-        var list = candidates.ToList();
-
-        // 優先度1: Normal/Regular(400) + Normal Style + Normal Stretch
-        var regular = list.FirstOrDefault(t =>
-            (t.Weight == FontWeights.Normal || t.Weight == FontWeights.Regular) &&
-            t.Style == FontStyles.Normal &&
-            t.Stretch == FontStretches.Normal);
-        if (regular is not null) return regular;
-
-        // 優先度2: Normal Style + Normal Stretch
-        var normalStyleNormalStretch = list.FirstOrDefault(t => t.Style == FontStyles.Normal && t.Stretch == FontStretches.Normal);
-        if (normalStyleNormalStretch is not null) return normalStyleNormalStretch;
-
-        // 優先度3: Normal Stretch
-        var normalStretch = list.FirstOrDefault(t => t.Stretch == FontStretches.Normal);
-        if (normalStretch is not null) return normalStretch;
-
-        // 優先度4: Normal Style
-        var normalStyle = list.FirstOrDefault(t => t.Style == FontStyles.Normal);
-        if (normalStyle is not null) return normalStyle;
-
-        return list.FirstOrDefault() ?? DefaultTypeface;
+        return PickPreferredTypeface(candidates) ?? DefaultTypeface;
     }
 
     private TypefaceInfo FindDefaultTypeface()
@@ -206,22 +96,24 @@ public class FontFamilyInfo
         if (Typefaces.Count == 0)
             return new TypefaceInfo(new FontFamily(Source), FamilyName, new Typeface(FamilyName));
 
-        // 1. Normal/Regular(400) + Normal Style + Normal Stretch
-        var regular = Typefaces.FirstOrDefault(t =>
-            (t.Weight == FontWeights.Normal || t.Weight == FontWeights.Regular) &&
-            t.Style == FontStyles.Normal &&
-            t.Stretch == FontStretches.Normal);
-        if (regular is not null) return regular;
+        return PickPreferredTypeface(Typefaces) ?? Typefaces[0];
+    }
 
-        // 2. Normal Style + Normal Stretch
-        var normalStyle = Typefaces.FirstOrDefault(t => t.Style == FontStyles.Normal && t.Stretch == FontStretches.Normal);
-        if (normalStyle is not null) return normalStyle;
+    /// <summary>
+    /// 候補から代表書体を選びます。
+    /// 優先度: Regular(400)+Normal+標準幅 → Normal+標準幅 → 標準幅 → Normal → 先頭
+    /// </summary>
+    private static TypefaceInfo? PickPreferredTypeface(IReadOnlyList<TypefaceInfo> candidates)
+    {
+        static bool IsRegularWeight(TypefaceInfo t) => t.Weight == FontWeights.Normal || t.Weight == FontWeights.Regular;
+        static bool IsNormalStyle(TypefaceInfo t) => t.Style == FontStyles.Normal;
+        static bool IsNormalStretch(TypefaceInfo t) => t.Stretch == FontStretches.Normal;
 
-        // 3. Normal Style
-        var anyNormal = Typefaces.FirstOrDefault(t => t.Style == FontStyles.Normal);
-        if (anyNormal is not null) return anyNormal;
-
-        return Typefaces[0];
+        return candidates.FirstOrDefault(t => IsRegularWeight(t) && IsNormalStyle(t) && IsNormalStretch(t))
+            ?? candidates.FirstOrDefault(t => IsNormalStyle(t) && IsNormalStretch(t))
+            ?? candidates.FirstOrDefault(IsNormalStretch)
+            ?? candidates.FirstOrDefault(IsNormalStyle)
+            ?? candidates.FirstOrDefault();
     }
 
     public override string ToString() => FamilyName;

@@ -10,14 +10,20 @@
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
-            <TextBox Grid.Column="0" Style="{DynamicResource SearchTextBox}"
+            <TextBox x:Name="SearchInputBox" Grid.Column="0" Style="{DynamicResource SearchTextBox}"
                      Text="{Binding Filters.SearchText, UpdateSourceTrigger=PropertyChanged}"
                      ToolTip="フォント名 / キーワードで検索 (Ctrl+F)" />
-            <Button Grid.Column="1" Style="{DynamicResource IconButton}"
+            <Button Grid.Column="1" Style="{DynamicResource MiniButton}"
+                    Content="📂 ファイルを開く"
+                    Click="OpenFontFileButton_Click"
+                    ToolTip="未インストールのフォントファイル (.ttf / .otf / .ttc / .otc) を一時的に開きます（ウィンドウへのドラッグ＆ドロップも可）"
+                    Margin="8,0,0,0" VerticalAlignment="Center" />
+            <Button Grid.Column="2" Style="{DynamicResource IconButton}"
                     Command="{Binding ToggleThemeCommand}"
                     ToolTip="{Binding CurrentThemeDisplayName, StringFormat='テーマ切替 (現在: {0})'}"
-                    Margin="8,0,0,0">
+                    Margin="6,0,0,0">
                 <TextBlock Text="{Binding CurrentTheme, Converter={StaticResource ThemeIconConverter}}" FontSize="18" />
             </Button>
         </Grid>

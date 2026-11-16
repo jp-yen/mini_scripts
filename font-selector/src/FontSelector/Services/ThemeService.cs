@@ -20,7 +20,7 @@ public class ThemeService : IThemeService
     private const int DWMWA_CAPTION_COLOR = 35;
     private const int DWMWA_TEXT_COLOR = 36;
 
-    public string CurrentTheme { get; private set; } = "dark";
+    public string CurrentTheme { get; private set; } = "tal7aouy";
 
     public bool IsDarkTheme => CurrentTheme != "light";
 

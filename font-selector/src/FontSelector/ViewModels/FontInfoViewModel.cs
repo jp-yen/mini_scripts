@@ -204,7 +204,7 @@ public partial class FontInfoViewModel : ObservableObject
     {
         var distinctTypefacesByStyle = family?.Typefaces
             .GroupBy(typeface => typeface.Style)
-            .OrderBy(group => GetStyleSortOrder(group.Key))
+            .OrderBy(group => FontFamilyInfo.GetStyleRank(group.Key))
             .Select(group => group.First())
             .ToList() ?? [];
 
@@ -278,13 +278,5 @@ public partial class FontInfoViewModel : ObservableObject
         if (style == System.Windows.FontStyles.Italic) return "イタリック";
         if (style == System.Windows.FontStyles.Oblique) return "オブリーク";
         return style.ToString();
-    }
-
-    private static int GetStyleSortOrder(System.Windows.FontStyle style)
-    {
-        if (style == System.Windows.FontStyles.Normal) return 0;
-        if (style == System.Windows.FontStyles.Italic) return 1;
-        if (style == System.Windows.FontStyles.Oblique) return 2;
-        return 3;
     }
 }

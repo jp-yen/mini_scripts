@@ -57,7 +57,7 @@
                                    FontWeight="{Binding DefaultTypeface.Weight}"
                                    FontStyle="{Binding DefaultTypeface.Style}"
                                    FontStretch="{Binding DefaultTypeface.Stretch}"
-                                   Text="AaBbCc あいう"
+                                   Text="{Binding SamplePreviewText, Mode=OneWay}"
                                    FontSize="11"
                                    Foreground="{DynamicResource MutedText}"
                                    Margin="0,2,0,0"

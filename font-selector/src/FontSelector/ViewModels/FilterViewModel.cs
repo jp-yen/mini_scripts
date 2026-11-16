@@ -58,19 +58,24 @@ public partial class FilterViewModel : ObservableObject
         PropertyChanged += OnFilterPropertyChanged;
     }
 
+    private static readonly HashSet<string> AvailableOptionsPropertyNames =
+    [
+        nameof(AvailableWeights),
+        nameof(AvailableStyles),
+        nameof(AvailableStretches),
+        nameof(AvailableLanguages),
+        nameof(AvailableSpacings),
+        nameof(AvailableVendors),
+        nameof(AvailableCategories),
+        nameof(AvailableFileFormats),
+        nameof(AvailableOutlineFormats),
+        nameof(AvailableInstallTypes),
+        nameof(AvailableCharSets)
+    ];
+
     private void OnFilterPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(AvailableWeights) ||
-            e.PropertyName == nameof(AvailableStyles) ||
-            e.PropertyName == nameof(AvailableStretches) ||
-            e.PropertyName == nameof(AvailableLanguages) ||
-            e.PropertyName == nameof(AvailableSpacings) ||
-            e.PropertyName == nameof(AvailableVendors) ||
-            e.PropertyName == nameof(AvailableCategories) ||
-            e.PropertyName == nameof(AvailableFileFormats) ||
-            e.PropertyName == nameof(AvailableOutlineFormats) ||
-            e.PropertyName == nameof(AvailableInstallTypes) ||
-            e.PropertyName == nameof(AvailableCharSets))
+        if (e.PropertyName is not null && AvailableOptionsPropertyNames.Contains(e.PropertyName))
         {
             return;
         }

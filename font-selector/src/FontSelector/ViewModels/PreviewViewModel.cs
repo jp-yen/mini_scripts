@@ -36,24 +36,22 @@ public partial class PreviewViewModel : ObservableObject
     [ObservableProperty] private bool _isSelectedFontVariable;
     [ObservableProperty] private string _variableAxesSummary = string.Empty;
 
-    public bool IsSampleTextMismatched
-    {
-        get
-        {
-            if (_mainViewModel.Filters.SelectedCharSet == FilterViewModel.CharSetEmoji)
-            {
-                var (emojiText, _) = SampleTextProvider.GetEmojiSampleText();
-                return !string.Equals(PreviewText, emojiText, StringComparison.Ordinal);
-            }
+    public bool IsSampleTextMismatched =>
+        !string.Equals(PreviewText, GetTargetSampleText(), StringComparison.Ordinal);
 
-            var currentLang = _mainViewModel.Filters.SelectedLanguage;
-            if (string.IsNullOrEmpty(currentLang) || currentLang == FilterViewModel.AllOption)
-            {
-                currentLang = _mainViewModel.SelectedTypeface?.Languages.FirstOrDefault() ?? "en-US";
-            }
-            var (defaultText, _) = SampleTextProvider.GetSampleTextForLanguage(currentLang);
-            return !string.Equals(PreviewText, defaultText, StringComparison.Ordinal);
+    private string GetTargetSampleText()
+    {
+        if (_mainViewModel.Filters.SelectedCharSet == FilterViewModel.CharSetEmoji)
+        {
+            return SampleTextProvider.GetEmojiSampleText().text;
         }
+
+        var currentLang = _mainViewModel.Filters.SelectedLanguage;
+        if (string.IsNullOrEmpty(currentLang) || currentLang == FilterViewModel.AllOption)
+        {
+            currentLang = _mainViewModel.SelectedTypeface?.Languages.FirstOrDefault() ?? "en-US";
+        }
+        return SampleTextProvider.GetSampleTextForLanguage(currentLang).text;
     }
 
     public PreviewViewModel(MainViewModel mainViewModel)
@@ -118,52 +116,9 @@ public partial class PreviewViewModel : ObservableObject
             return;
         }
 
-        var filtered = FilterTextWithTofu(PreviewText, typeface);
+        var filtered = typeface.FilterUnsupportedChars(PreviewText);
         FilteredPreviewText = filtered;
         PreviewLines = filtered.Split(["\r\n", "\n"], StringSplitOptions.None);
-    }
-
-    private static string FilterTextWithTofu(string text, TypefaceInfo typeface)
-    {
-        if (string.IsNullOrEmpty(text)) return text;
-
-        var sb = new System.Text.StringBuilder(text.Length);
-        for (int i = 0; i < text.Length; i++)
-        {
-            int codePoint;
-            int charCount = 1;
-            if (char.IsSurrogatePair(text, i))
-            {
-                codePoint = char.ConvertToUtf32(text, i);
-                charCount = 2;
-            }
-            else
-            {
-                codePoint = text[i];
-            }
-
-            // 改行・タブ・半角スペースなどの制御・基本空白文字はそのまま維持
-            if (codePoint == '\r' || codePoint == '\n' || codePoint == '\t' || codePoint == ' ')
-            {
-                sb.Append(text.Substring(i, charCount));
-            }
-            else if (typeface.HasGlyph(codePoint))
-            {
-                sb.Append(text.Substring(i, charCount));
-            }
-            else
-            {
-                // フォントに含まれていない文字はフォールバックさせず □ (U+25A1) で表示
-                sb.Append('□');
-            }
-
-            if (charCount == 2)
-            {
-                i++;
-            }
-        }
-
-        return sb.ToString();
     }
 
     private void UpdatePreviewSettingsForTypeface(TypefaceInfo? typeface)
@@ -196,9 +151,12 @@ public partial class PreviewViewModel : ObservableObject
         HasSlantAxis = slntAxis is not null;
         if (slntAxis is not null)
         {
-            SlantMin = slntAxis.MinValue;
-            SlantMax = slntAxis.MaxValue;
-            SlantAngle = Math.Clamp(0.0, SlantMin, SlantMax);
+            // OpenType slnt 軸は右傾斜が負値（例: -12〜0）のため、UI（oblique deg: 右傾斜が正値）に合わせて符号反転する
+            var angleA = -slntAxis.MaxValue;
+            var angleB = -slntAxis.MinValue;
+            SlantMin = Math.Min(angleA, angleB);
+            SlantMax = Math.Max(angleA, angleB);
+            SlantAngle = Math.Clamp(-slntAxis.DefaultValue, SlantMin, SlantMax);
         }
         else
         {
@@ -271,18 +229,6 @@ public partial class PreviewViewModel : ObservableObject
     [RelayCommand]
     private void ApplyLanguageSampleText()
     {
-        if (_mainViewModel.Filters.SelectedCharSet == FilterViewModel.CharSetEmoji)
-        {
-            ApplyEmojiSampleText();
-            return;
-        }
-
-        var currentLang = _mainViewModel.Filters.SelectedLanguage;
-        if (string.IsNullOrEmpty(currentLang) || currentLang == FilterViewModel.AllOption)
-        {
-            currentLang = _mainViewModel.SelectedTypeface?.Languages.FirstOrDefault() ?? "en-US";
-        }
-        var result = SampleTextProvider.GetSampleTextForLanguage(currentLang);
-        PreviewText = result.text;
+        PreviewText = GetTargetSampleText();
     }
 }

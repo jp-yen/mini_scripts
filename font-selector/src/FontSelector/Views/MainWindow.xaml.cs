@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Windows.Input;
 using FontSelector.Services;
 using FontSelector.ViewModels;
 
@@ -11,6 +12,7 @@ namespace FontSelector.Views;
 public partial class MainWindow : Window
 {
     private readonly IThemeService _themeService;
+    private readonly Action<string> _themeChangedHandler;
 
     public MainWindow(MainViewModel viewModel, IThemeService themeService)
     {
@@ -37,12 +39,52 @@ public partial class MainWindow : Window
             }
         }
 
-        _themeService.ThemeChanged += _ =>
+        _themeChangedHandler = _ =>
         {
             Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Normal, () => _themeService.ApplyTitleBarTheme(this));
         };
+        _themeService.ThemeChanged += _themeChangedHandler;
 
         SourceInitialized += (s, e) => _themeService.ApplyTitleBarTheme(this);
+        PreviewKeyDown += MainWindow_PreviewKeyDown;
+        Closed += (s, e) => _themeService.ThemeChanged -= _themeChangedHandler;
+    }
+
+    private void MainWindow_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.F && (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control)
+        {
+            SearchBar.FocusSearchBox();
+            e.Handled = true;
+        }
+    }
+
+    private void Window_DragOver(object sender, DragEventArgs e)
+    {
+        if (e.Data.GetDataPresent(DataFormats.FileDrop) &&
+            e.Data.GetData(DataFormats.FileDrop) is string[] files &&
+            files.Any(MainViewModel.IsSupportedFontFile))
+        {
+            e.Effects = DragDropEffects.Copy;
+        }
+        else
+        {
+            e.Effects = DragDropEffects.None;
+        }
+        e.Handled = true;
+    }
+
+    private async void Window_Drop(object sender, DragEventArgs e)
+    {
+        if (DataContext is not MainViewModel vm) return;
+        if (!e.Data.GetDataPresent(DataFormats.FileDrop) ||
+            e.Data.GetData(DataFormats.FileDrop) is not string[] files) return;
+
+        var fontFiles = files.Where(MainViewModel.IsSupportedFontFile).ToArray();
+        if (fontFiles.Length > 0)
+        {
+            await vm.LoadLocalFontsAsync(fontFiles);
+        }
     }
 
     public void UpdateTitleBarTheme() => _themeService.ApplyTitleBarTheme(this);

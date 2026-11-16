@@ -12,6 +12,8 @@ public class CmapTableParser
     private List<(uint start, uint end)>? _cmapRanges;
     private bool _cmapParsed;
     private bool _hasFormat14Cmap;
+    private int _subtableOffset12 = -1;
+    private int _subtableOffset4 = -1;
 
     public CmapTableParser(BigEndianReader reader, uint offset)
     {
@@ -69,13 +71,17 @@ public class CmapTableParser
 
         var numSubtables = _reader.ReadUInt16(cmapOffset + 2);
         int subtableOffset12 = -1;
+        int subtable12Priority = -1;
         int subtableOffset4 = -1;
+        int subtable4Priority = -1;
 
         for (int i = 0; i < numSubtables; i++)
         {
             int recOffset = cmapOffset + 4 + i * 8;
             if (recOffset + 8 > _reader.Length) break;
 
+            var platformId = _reader.ReadUInt16(recOffset);
+            var encodingId = _reader.ReadUInt16(recOffset + 2);
             var offset = (int)_reader.ReadUInt32(recOffset + 4);
             int absOffset = cmapOffset + offset;
             if (absOffset + 2 > _reader.Length) continue;
@@ -85,15 +91,39 @@ public class CmapTableParser
             {
                 _hasFormat14Cmap = true;
             }
-            else if (format == 12 && subtableOffset12 == -1)
+            else if (format == 12)
             {
-                subtableOffset12 = absOffset;
+                int priority = (platformId, encodingId) switch
+                {
+                    (3, 10) => 3,
+                    (0, _) => 2,
+                    _ => 1
+                };
+                if (priority > subtable12Priority)
+                {
+                    subtable12Priority = priority;
+                    subtableOffset12 = absOffset;
+                }
             }
-            else if (format == 4 && subtableOffset4 == -1)
+            else if (format == 4)
             {
-                subtableOffset4 = absOffset;
+                int priority = (platformId, encodingId) switch
+                {
+                    (3, 1) => 4,
+                    (0, _) => 3,
+                    (3, 0) => 2, // Windows Symbol
+                    _ => 1
+                };
+                if (priority > subtable4Priority)
+                {
+                    subtable4Priority = priority;
+                    subtableOffset4 = absOffset;
+                }
             }
         }
+
+        _subtableOffset12 = subtableOffset12;
+        _subtableOffset4 = subtableOffset4;
 
         var rawRanges = new List<(uint start, uint end)>();
 
@@ -161,5 +191,75 @@ public class CmapTableParser
         merged.Add(current);
 
         _cmapRanges = merged;
+    }
+
+    /// <summary>
+    /// 指定したコードポイントに対応するグリフ ID を取得します（未収録の場合は 0）。
+    /// </summary>
+    public ushort GetGlyphId(int codePoint)
+    {
+        EnsureCmapParsed();
+        uint cp = (uint)codePoint;
+
+        if (_subtableOffset12 != -1 && _subtableOffset12 + 16 <= _reader.Length)
+        {
+            var nGroups = _reader.ReadUInt32(_subtableOffset12 + 12);
+            int groupOffset = _subtableOffset12 + 16;
+            for (uint g = 0; g < nGroups; g++)
+            {
+                int currentOffset = groupOffset + (int)(g * 12);
+                if (currentOffset + 12 > _reader.Length) break;
+
+                var startChar = _reader.ReadUInt32(currentOffset);
+                var endChar = _reader.ReadUInt32(currentOffset + 4);
+                if (cp >= startChar && cp <= endChar)
+                {
+                    var startGlyphId = _reader.ReadUInt32(currentOffset + 8);
+                    return (ushort)(startGlyphId + (cp - startChar));
+                }
+                if (cp < startChar) break;
+            }
+        }
+
+        if (cp <= 0xFFFF && _subtableOffset4 != -1 && _subtableOffset4 + 14 <= _reader.Length)
+        {
+            var segCountX2 = _reader.ReadUInt16(_subtableOffset4 + 6);
+            int segCount = segCountX2 / 2;
+            int endCodeOffset = _subtableOffset4 + 14;
+            int startCodeOffset = endCodeOffset + segCount * 2 + 2;
+            int idDeltaOffset = startCodeOffset + segCount * 2;
+            int idRangeOffsetBase = idDeltaOffset + segCount * 2;
+
+            if (idRangeOffsetBase + segCount * 2 <= _reader.Length)
+            {
+                for (int s = 0; s < segCount; s++)
+                {
+                    var endCode = _reader.ReadUInt16(endCodeOffset + s * 2);
+                    if (cp > endCode) continue;
+
+                    var startCode = _reader.ReadUInt16(startCodeOffset + s * 2);
+                    if (cp < startCode) break;
+
+                    var idDelta = _reader.ReadInt16(idDeltaOffset + s * 2);
+                    int rangeOffsetPos = idRangeOffsetBase + s * 2;
+                    var idRangeOffset = _reader.ReadUInt16(rangeOffsetPos);
+
+                    if (idRangeOffset == 0)
+                    {
+                        return (ushort)((cp + idDelta) & 0xFFFF);
+                    }
+
+                    int glyphIndexPos = rangeOffsetPos + idRangeOffset + (int)((cp - startCode) * 2);
+                    if (glyphIndexPos + 2 <= _reader.Length)
+                    {
+                        var glyphId = _reader.ReadUInt16(glyphIndexPos);
+                        return glyphId == 0 ? (ushort)0 : (ushort)((glyphId + idDelta) & 0xFFFF);
+                    }
+                    break;
+                }
+            }
+        }
+
+        return 0;
     }
 }

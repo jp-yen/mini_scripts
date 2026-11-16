@@ -31,9 +31,9 @@ public class OpenTypeReader
     /// <summary>
     /// Try to create an OpenTypeReader from a font file path.
     /// Reads only the table directory from disk (~500 bytes), deferring table reading until needed.
-    /// For .ttc files, reads the first font in the collection.
+    /// For .ttc/.otc files, reads the font at the specified collection index.
     /// </summary>
-    public static OpenTypeReader? TryOpen(string filePath)
+    public static OpenTypeReader? TryOpen(string filePath, int fontIndex = 0)
     {
         try
         {
@@ -43,7 +43,7 @@ public class OpenTypeReader
             if (stream.Length < 12) return null;
 
             var reader = new OpenTypeReader(filePath);
-            if (!reader.ParseTableDirectory(stream)) return null;
+            if (!reader.ParseTableDirectory(stream, fontIndex)) return null;
 
             return reader._tables.Count > 0 ? reader : null;
         }
@@ -53,7 +53,7 @@ public class OpenTypeReader
         }
     }
 
-    private bool ParseTableDirectory(Stream stream)
+    private bool ParseTableDirectory(Stream stream, int fontIndex)
     {
         Span<byte> header = stackalloc byte[12];
         if (stream.Read(header) < 12) return false;
@@ -61,20 +61,26 @@ public class OpenTypeReader
         uint sfVersion = ((uint)header[0] << 24) | ((uint)header[1] << 16) | ((uint)header[2] << 8) | header[3];
         int tableStart = 12;
 
-        // TTC (TrueType Collection) — read first font's OffsetTable
+        // TTC (TrueType Collection) — read specified font's OffsetTable
         if (sfVersion == 0x74746366) // "ttcf"
         {
-            if (stream.Length < 16) return false;
+            uint numFonts = ((uint)header[8] << 24) | ((uint)header[9] << 16) | ((uint)header[10] << 8) | header[11];
+            if (numFonts == 0 || numFonts > 256) return false;
+
+            int targetIndex = (fontIndex >= 0 && (uint)fontIndex < numFonts) ? fontIndex : 0;
+            long offsetPos = 12L + (long)targetIndex * 4;
+            if (offsetPos + 4 > stream.Length) return false;
+
             Span<byte> ttcBuf = stackalloc byte[4];
-            stream.Position = 12;
+            stream.Position = offsetPos;
             if (stream.Read(ttcBuf) < 4) return false;
 
-            uint font0Offset = ((uint)ttcBuf[0] << 24) | ((uint)ttcBuf[1] << 16) | ((uint)ttcBuf[2] << 8) | ttcBuf[3];
-            if (font0Offset + 12 > stream.Length) return false;
+            uint targetFontOffset = ((uint)ttcBuf[0] << 24) | ((uint)ttcBuf[1] << 16) | ((uint)ttcBuf[2] << 8) | ttcBuf[3];
+            if (targetFontOffset + 12 > stream.Length) return false;
 
-            stream.Position = font0Offset;
+            stream.Position = targetFontOffset;
             if (stream.Read(header) < 12) return false;
-            tableStart = (int)font0Offset + 12;
+            tableStart = (int)targetFontOffset + 12;
         }
 
         ushort numTables = (ushort)((header[4] << 8) | header[5]);
@@ -345,5 +351,107 @@ public class OpenTypeReader
         }
 
         return false;
+    }
+
+    public ushort GetAdvanceWidth(int codePoint)
+    {
+        EnsureCmapParser();
+        if (_cmapParser is null) return 0;
+
+        var glyphId = _cmapParser.GetGlyphId(codePoint);
+        if (glyphId == 0) return 0;
+
+        var hheaBytes = GetTableBytes("hhea");
+        var hmtxBytes = GetTableBytes("hmtx");
+        if (hheaBytes is null || hheaBytes.Length < 36 || hmtxBytes is null || hmtxBytes.Length < 4)
+            return 0;
+
+        var hhea = new BigEndianReader(hheaBytes);
+        var numberOfHMetrics = hhea.ReadUInt16(34);
+        if (numberOfHMetrics == 0) return 0;
+
+        int metricIndex = glyphId < numberOfHMetrics ? glyphId : numberOfHMetrics - 1;
+        int pos = metricIndex * 4;
+        if (pos + 2 > hmtxBytes.Length) return 0;
+
+        var hmtx = new BigEndianReader(hmtxBytes);
+        return hmtx.ReadUInt16(pos);
+    }
+
+    public bool IsFixedPitchFromPost()
+    {
+        var postBytes = GetTableBytes("post");
+        if (postBytes is null || postBytes.Length < 16) return false;
+        var post = new BigEndianReader(postBytes);
+        return post.ReadUInt32(12) != 0;
+    }
+
+    /// <summary>
+    /// name テーブルからファミリー名・サブファミリー名・バージョン・提供元を取得します。
+    /// GlyphTypeface が開けないフォント（CBDT 専用フォント等）のメタデータ補完に使用します。
+    /// </summary>
+    public (string? FamilyName, string? SubfamilyName, string? Version, string? Vendor) GetNameMetadata()
+    {
+        var bytes = GetTableBytes("name");
+        if (bytes is null || bytes.Length < 6)
+            return (null, null, null, null);
+
+        var reader = new BigEndianReader(bytes);
+        var count = reader.ReadUInt16(2);
+        var stringStorageOffset = reader.ReadUInt16(4);
+
+        string? family16 = null;
+        string? family1 = null;
+        string? subfamily = null;
+        string? version = null;
+        string? vendor = null;
+
+        for (int i = 0; i < count; i++)
+        {
+            int rec = 6 + i * 12;
+            if (rec + 12 > bytes.Length) break;
+
+            var platformId = reader.ReadUInt16(rec);
+            var languageId = reader.ReadUInt16(rec + 4);
+            var nameId = reader.ReadUInt16(rec + 6);
+            var length = reader.ReadUInt16(rec + 8);
+            var offset = reader.ReadUInt16(rec + 10);
+
+            if (nameId is not (1 or 2 or 5 or 8 or 16)) continue;
+            if (platformId is not (0 or 1 or 3)) continue;
+
+            int absOffset = stringStorageOffset + offset;
+            if (absOffset + length > bytes.Length || length == 0) continue;
+
+            string text = platformId is 3 or 0
+                ? Encoding.BigEndianUnicode.GetString(bytes, absOffset, length)
+                : Encoding.Latin1.GetString(bytes, absOffset, length);
+
+            text = text.Trim('\0', ' ');
+            if (string.IsNullOrEmpty(text)) continue;
+
+            bool isPreferredLang = (platformId == 3 && (languageId == 0x0409 || languageId == 0x0411)) || platformId == 0;
+
+            switch (nameId)
+            {
+                case 16 when family16 is null || isPreferredLang:
+                    family16 = text;
+                    break;
+                case 1 when family1 is null || isPreferredLang:
+                    family1 = text;
+                    break;
+                case 2 when subfamily is null || isPreferredLang:
+                    subfamily = text;
+                    break;
+                case 5 when version is null || isPreferredLang:
+                    version = text;
+                    break;
+                case 8 when vendor is null || isPreferredLang:
+                    vendor = text;
+                    break;
+            }
+        }
+
+        return (family16 ?? family1, subfamily, version, vendor);
     }
 }

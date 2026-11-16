@@ -1,8 +1,10 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Security.Principal;
 using System.Text.RegularExpressions;
 using System.Windows.Media;
 using FontSelector.Models;
@@ -43,6 +45,8 @@ public static class FontClassifier
     private static readonly int[] NerdFontAwesomeProbes = [0xF1D3, 0xF120, 0xF07B, 0xF00C, 0xF013];
     // 3. Powerline symbols (Branch, Right triangle)
     private static readonly int[] NerdFontPowerlineProbes = [0xE0A0, 0xE0B0];
+    // 4. Powerline Extra & Font Logos (Nerd Fonts 固有アイコン: 外字領域との誤検出を防止)
+    private static readonly int[] NerdFontExtraProbes = [0xE0B4, 0xE0B6, 0xF306, 0xF31B];
 
     // Spacing detection probe characters: space A W i m 1
     private static readonly int[] SpacingTestChars = [0x20, 0x41, 0x57, 0x69, 0x6D, 0x31];
@@ -59,17 +63,8 @@ public static class FontClassifier
 
     public static List<string> DetectLanguages(GlyphTypeface glyphTypeface)
     {
-        var languages = new List<string>();
         var map = glyphTypeface.CharacterToGlyphMap;
-
-        foreach (var (lang, probeChars) in LanguageProbeChars)
-        {
-            var hits = probeChars.Count(c => map.ContainsKey(c));
-            // 各言語の代表プローブ文字がすべて収録されていることを判定（誤判定を防止）
-            var requiredHits = probeChars.Length;
-            if (hits >= requiredHits)
-                languages.Add(lang);
-        }
+        var languages = DetectLanguagesCore(map.ContainsKey);
 
         // シンボル / 私用領域 (PUA: 0xF020〜0xF0FF) に格納された旧規格の欧文フォント（&CenturyOldst 等）の検出
         if (!languages.Contains("英語 / ラテン文字"))
@@ -84,27 +79,64 @@ public static class FontClassifier
         return languages;
     }
 
-    public static string DetectSpacing(GlyphTypeface glyphTypeface)
+    public static List<string> DetectLanguages(OpenTypeReader otReader)
+    {
+        var languages = DetectLanguagesCore(otReader.HasGlyph);
+
+        if (!languages.Contains("英語 / ラテン文字"))
+        {
+            var puaHits = SymbolLatinProbes.Count(otReader.HasGlyph);
+            var ranges = otReader.GetCmapRanges();
+            bool hasPuaRange = ranges is not null && ranges.Any(r => r.start <= 0xF07E && r.end >= 0xF020);
+            if (puaHits >= 2 || hasPuaRange)
+            {
+                languages.Add("英語 / ラテン文字 (私用領域・Symbol)");
+            }
+        }
+
+        return languages;
+    }
+
+    private static List<string> DetectLanguagesCore(Func<int, bool> hasGlyph)
+    {
+        var languages = new List<string>();
+
+        foreach (var (lang, probeChars) in LanguageProbeChars)
+        {
+            var hits = probeChars.Count(hasGlyph);
+            // 各言語の代表プローブ文字がすべて収録されていることを判定（誤判定を防止）
+            if (hits >= probeChars.Length)
+                languages.Add(lang);
+        }
+
+        return languages;
+    }
+
+    public static string DetectSpacing(OpenTypeReader otReader)
     {
         try
         {
-            var map = glyphTypeface.CharacterToGlyphMap;
-            var widths = glyphTypeface.AdvanceWidths;
+            if (otReader.IsFixedPitchFromPost())
+                return "等幅";
 
-            var advanceWidths = new List<double>(SpacingTestChars.Length);
+            var panose = otReader.GetPanose();
+            if (panose is not null && panose.Length > 3 && panose[3] == 9)
+                return "等幅";
+
+            var advanceWidths = new List<ushort>(SpacingTestChars.Length);
             foreach (var ch in SpacingTestChars)
             {
-                if (map.TryGetValue(ch, out var glyphIndex) && widths.TryGetValue(glyphIndex, out var width))
-                    advanceWidths.Add(width);
+                var w = otReader.GetAdvanceWidth(ch);
+                if (w > 0)
+                    advanceWidths.Add(w);
             }
 
             if (advanceWidths.Count < 4) return "不明";
 
-            // advanceWidths[0] は空白文字 (0x20) なので除外、最初の可視文字 (advanceWidths[1]) の幅と比較
             var firstWidth = advanceWidths[1];
             for (int i = 2; i < advanceWidths.Count; i++)
             {
-                if (Math.Abs(advanceWidths[i] - firstWidth) >= 0.001)
+                if (advanceWidths[i] != firstWidth)
                     return "可変幅";
             }
             return "等幅";
@@ -132,16 +164,17 @@ public static class FontClassifier
     }
 
     public static bool DetectNerdFonts(GlyphTypeface glyphTypeface)
+        => DetectNerdFontsCore(glyphTypeface.CharacterToGlyphMap.ContainsKey);
+
+    public static bool DetectNerdFonts(OpenTypeReader otReader)
+        => DetectNerdFontsCore(otReader.HasGlyph);
+
+    private static bool DetectNerdFontsCore(Func<int, bool> hasGlyph)
     {
-        var map = glyphTypeface.CharacterToGlyphMap;
-        var hasDevicon = NerdFontDeviconProbes.Any(c => map.ContainsKey(c));
-        if (!hasDevicon) return false;
-
-        var hasPowerline = NerdFontPowerlineProbes.Any(c => map.ContainsKey(c));
-        if (!hasPowerline) return false;
-
-        var fontAwesomeHits = NerdFontAwesomeProbes.Count(c => map.ContainsKey(c));
-        return fontAwesomeHits >= 2;
+        return NerdFontPowerlineProbes.All(hasGlyph)
+            && NerdFontDeviconProbes.All(hasGlyph)
+            && NerdFontAwesomeProbes.All(hasGlyph)
+            && NerdFontExtraProbes.All(hasGlyph);
     }
 
     /// <summary>
@@ -257,14 +290,30 @@ public static class FontClassifier
 
     public static string GetFilePath(GlyphTypeface glyphTypeface)
     {
+        return GetFilePathAndIndex(glyphTypeface).FilePath;
+    }
+
+    public static (string FilePath, int FontIndex) GetFilePathAndIndex(GlyphTypeface glyphTypeface)
+    {
         try
         {
             var uri = glyphTypeface.FontUri;
             if (uri is not null && uri.IsFile)
-                return uri.LocalPath;
-            return string.Empty;
+            {
+                int fontIndex = 0;
+                if (!string.IsNullOrEmpty(uri.Fragment))
+                {
+                    var frag = uri.Fragment.TrimStart('#');
+                    if (int.TryParse(frag, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) && parsed >= 0)
+                    {
+                        fontIndex = parsed;
+                    }
+                }
+                return (uri.LocalPath, fontIndex);
+            }
+            return (string.Empty, 0);
         }
-        catch { return string.Empty; }
+        catch { return (string.Empty, 0); }
     }
 
     public static string DetectFileFormat(string filePath)
@@ -280,14 +329,46 @@ public static class FontClassifier
         };
     }
 
+    private static readonly ConcurrentDictionary<string, string> InstallTypeCache = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly SecurityIdentifier TrustedInstallerSid = new("S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464");
+
     public static string DetectInstallType(string filePath)
     {
         if (string.IsNullOrEmpty(filePath)) return "不明";
-        if (filePath.StartsWith(SystemFontDir, StringComparison.OrdinalIgnoreCase))
-            return "システム";
-        if (filePath.StartsWith(UserFontDir, StringComparison.OrdinalIgnoreCase))
-            return "ユーザー";
-        return "不明";
+        return InstallTypeCache.GetOrAdd(filePath, path =>
+        {
+            if (path.StartsWith(SystemFontDir, StringComparison.OrdinalIgnoreCase))
+            {
+                return IsOsBundledFont(path) ? "OS標準付属" : "システム";
+            }
+            if (path.StartsWith(UserFontDir, StringComparison.OrdinalIgnoreCase))
+            {
+                return "ユーザー";
+            }
+            return "不明";
+        });
+    }
+
+    private static bool IsOsBundledFont(string filePath)
+    {
+        try
+        {
+            var fileInfo = new FileInfo(filePath);
+            if (fileInfo.Exists)
+            {
+                var owner = fileInfo.GetAccessControl().GetOwner(typeof(SecurityIdentifier));
+                if (owner is SecurityIdentifier sid && sid.Equals(TrustedInstallerSid))
+                {
+                    return true;
+                }
+            }
+        }
+        catch
+        {
+            // ACL 取得に失敗した場合はファイル名では断定せず通常システムフォントとして扱う
+        }
+
+        return false;
     }
 
     /// <summary>

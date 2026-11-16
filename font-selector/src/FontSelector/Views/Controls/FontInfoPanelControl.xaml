@@ -39,7 +39,7 @@
             </Setter>
         </Style>
 
-        <Style x:Key="WeightTagButton" TargetType="Button">
+        <Style x:Key="SelectableTagButton" TargetType="Button">
             <Setter Property="Background" Value="{DynamicResource CardBackground}" />
             <Setter Property="Foreground" Value="{DynamicResource SecondaryText}" />
             <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
@@ -69,59 +69,7 @@
                                 <Setter TargetName="TagBorder" Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
                                 <Setter Property="Foreground" Value="{DynamicResource PrimaryText}" />
                             </Trigger>
-                            <!-- いま表示している太さの強調表示 -->
-                            <DataTrigger Binding="{Binding IsSelected}" Value="True">
-                                <Setter TargetName="TagBorder" Property="Background" Value="{DynamicResource AccentBrush}" />
-                                <Setter TargetName="TagBorder" Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
-                                <Setter Property="Foreground" Value="White" />
-                                <Setter Property="FontWeight" Value="Bold" />
-                            </DataTrigger>
-                            <MultiDataTrigger>
-                                <MultiDataTrigger.Conditions>
-                                    <Condition Binding="{Binding IsSelected}" Value="True" />
-                                    <Condition Binding="{Binding Path=IsMouseOver, RelativeSource={RelativeSource Self}}" Value="True" />
-                                </MultiDataTrigger.Conditions>
-                                <Setter TargetName="TagBorder" Property="Background" Value="{DynamicResource AccentHoverBrush}" />
-                                <Setter TargetName="TagBorder" Property="BorderBrush" Value="{DynamicResource AccentHoverBrush}" />
-                                <Setter Property="Foreground" Value="White" />
-                            </MultiDataTrigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
-
-        <Style x:Key="StyleTagButton" TargetType="Button">
-            <Setter Property="Background" Value="{DynamicResource CardBackground}" />
-            <Setter Property="Foreground" Value="{DynamicResource SecondaryText}" />
-            <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
-            <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="Padding" Value="6,1" />
-            <Setter Property="Margin" Value="0,0,4,0" />
-            <Setter Property="FontSize" Value="11" />
-            <Setter Property="Cursor" Value="Hand" />
-            <Setter Property="VerticalAlignment" Value="Center" />
-            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Button">
-                        <Border x:Name="TagBorder"
-                                Background="{TemplateBinding Background}"
-                                BorderBrush="{TemplateBinding BorderBrush}"
-                                BorderThickness="{TemplateBinding BorderThickness}"
-                                CornerRadius="3"
-                                Padding="{TemplateBinding Padding}"
-                                TextElement.Foreground="{TemplateBinding Foreground}"
-                                TextElement.FontWeight="{TemplateBinding FontWeight}">
-                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
-                        </Border>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="TagBorder" Property="Background" Value="{DynamicResource HoverBackground}" />
-                                <Setter TargetName="TagBorder" Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
-                                <Setter Property="Foreground" Value="{DynamicResource PrimaryText}" />
-                            </Trigger>
-                            <!-- いま表示しているスタイルの強調表示 -->
+                            <!-- いま表示している項目の強調表示 -->
                             <DataTrigger Binding="{Binding IsSelected}" Value="True">
                                 <Setter TargetName="TagBorder" Property="Background" Value="{DynamicResource AccentBrush}" />
                                 <Setter TargetName="TagBorder" Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
@@ -189,7 +137,7 @@
                         </ItemsControl.ItemsPanel>
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
-                                <Button Style="{StaticResource WeightTagButton}"
+                                <Button Style="{StaticResource SelectableTagButton}"
                                         Content="{Binding DisplayText}"
                                         ToolTip="{Binding ToolTipText}"
                                         Command="{Binding DataContext.FontInfo.SelectWeightCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
@@ -230,7 +178,7 @@
                         </ItemsControl.ItemsPanel>
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
-                                <Button Style="{StaticResource StyleTagButton}"
+                                <Button Style="{StaticResource SelectableTagButton}"
                                         Content="{Binding DisplayText}"
                                         ToolTip="{Binding ToolTipText}"
                                         Command="{Binding DataContext.FontInfo.SelectStyleCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
