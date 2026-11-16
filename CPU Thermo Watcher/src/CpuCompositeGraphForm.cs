@@ -472,6 +472,11 @@ namespace CpuThermoWatcher
 
             _chart.Series.Clear();
 
+            // データ点数に応じたマーカーサイズ調整（温度推移グラフと同一基準）
+            int markerSize = _cachedData.Count > 200
+                ? (int)Math.Max(2, Math.Round(1.2f * _dpiScale))
+                : (int)Math.Max(3, Math.Round(2.0f * _dpiScale));
+
             // 系列の定義
             Series seriesCpuTemp = null;
             Series seriesMaxClock = null;
@@ -480,12 +485,12 @@ namespace CpuThermoWatcher
 
             if (_chkMaxClock.Checked)
             {
-                seriesMaxClock = CreateSeries("MaxClock", "全コア中 最高クロック", Color.FromArgb(2, 117, 216), AxisType.Primary, 1.2f, ChartDashStyle.Solid);
+                seriesMaxClock = CreateSeries("MaxClock", "全コア中 最高クロック", Color.FromArgb(2, 117, 216), AxisType.Primary, markerSize);
             }
 
             if (_chkAvgClock.Checked)
             {
-                seriesAvgClock = CreateSeries("AvgClock", "全コア 平均クロック", Color.FromArgb(92, 184, 92), AxisType.Primary, 1.0f, ChartDashStyle.Dash);
+                seriesAvgClock = CreateSeries("AvgClock", "全コア 平均クロック", Color.FromArgb(92, 184, 92), AxisType.Primary, markerSize);
             }
 
             for (int i = 0; i < _clbCores.Items.Count; i++)
@@ -494,13 +499,13 @@ namespace CpuThermoWatcher
                 {
                     string core = _clbCores.Items[i].ToString();
                     Color c = CoreColors[i % CoreColors.Length];
-                    seriesCores[core] = CreateSeries("Core_" + core, core, c, AxisType.Primary, 1.0f, ChartDashStyle.Solid);
+                    seriesCores[core] = CreateSeries("Core_" + core, core, c, AxisType.Primary, markerSize);
                 }
             }
 
             if (_chkCpuTemp.Checked)
             {
-                seriesCpuTemp = CreateSeries("CpuTemp", "CPU 最高温度", Color.FromArgb(217, 83, 79), AxisType.Secondary, 1.2f, ChartDashStyle.Solid);
+                seriesCpuTemp = CreateSeries("CpuTemp", "CPU 最高温度", Color.FromArgb(217, 83, 79), AxisType.Secondary, markerSize);
             }
 
             // データのバインド
@@ -612,17 +617,18 @@ namespace CpuThermoWatcher
             }
         }
 
-        private Series CreateSeries(string name, string legendText, Color color, AxisType axisType, float lineWidth, ChartDashStyle dashStyle)
+        private Series CreateSeries(string name, string legendText, Color color, AxisType axisType, int markerSize)
         {
             Series s = new Series(name);
             s.ChartType = SeriesChartType.Line;
             s.XValueType = ChartValueType.DateTime;
             s.YAxisType = axisType;
             s.Color = color;
-            int width = (int)Math.Round(lineWidth);
-            if (width < 1) width = 1;
-            s.BorderWidth = width;
-            s.BorderDashStyle = dashStyle;
+            s.BorderWidth = 2;
+            s.MarkerStyle = MarkerStyle.Circle;
+            s.MarkerSize = markerSize;
+            s.MarkerColor = color;
+            s.Legend = "Default";
             s.LegendText = legendText;
             s.IsVisibleInLegend = true;
             _chart.Series.Add(s);
