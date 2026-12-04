@@ -5,12 +5,13 @@
 #include <thread>
 #include <chrono>
 #include <mutex>
-#include <map>
 #include <iomanip>
 #include <csignal>
+#include <cstdint>
+#include <ctime>
 #include <atomic>
-#include <condition_variable>
 #include <memory>
+#include <optional>
 #include <sstream>
 
 // Tins and system headers
@@ -100,37 +101,39 @@ static std::string pad_center(const std::string& s, int target_width) {
 
 
 /**
- * @brief 受信バッファからICMP応答のシーケンス番号を抽出する。
+ * @brief 受信バッファから自分宛のICMP応答の送信元IPアドレスを抽出する。
  *
- * TIME_EXCEEDED または ECHO_REPLY のうち、id が expected_id に一致するものを探す。
- * 一致した場合はそのシーケンス番号を返し、一致しなければ -1 を返す。
+ * TIME_EXCEEDED または ECHO_REPLY のうち、id と sequence が一致するものを探す。
+ * 一致した場合は応答元IPアドレスを返し、一致しなければ std::nullopt を返す。
  *
- * @param buffer      受信バッファ
- * @param bytes       受信バイト数
- * @param expected_id 期待するICMP識別子（送信時に設定したTTL値）
- * @return int 一致したシーケンス番号、または -1
+ * @param buffer       受信バッファ
+ * @param bytes        受信バイト数
+ * @param expected_id  期待するICMP識別子（プロセスIDの下位16ビット）
+ * @param expected_seq 期待するICMPシーケンス番号（送信時に設定したTTL値）
+ * @return std::optional<std::string> 応答元IPアドレス、または std::nullopt
  */
-static int extract_response_ttl(const char* buffer, int bytes, int expected_id) {
+static std::optional<std::string> extract_response_src_ip(
+    const char* buffer, int bytes, uint16_t expected_id, uint16_t expected_seq) {
     IP received_ip(reinterpret_cast<const uint8_t*>(buffer), bytes);
     const ICMP* received_icmp = received_ip.find_pdu<ICMP>();
-    if (!received_icmp) return -1;
+    if (!received_icmp) return std::nullopt;
 
     if (received_icmp->type() == ICMP::TIME_EXCEEDED) {
         // TIME_EXCEEDED の場合、内包された元パケットのヘッダを確認する
         const RawPDU* inner_raw = received_icmp->find_pdu<RawPDU>();
-        if (!inner_raw) return -1;
+        if (!inner_raw) return std::nullopt;
 
         IP inner_ip(inner_raw->payload().data(), inner_raw->payload().size());
         const ICMP* inner_icmp = inner_ip.find_pdu<ICMP>();
-        if (inner_icmp && inner_icmp->id() == static_cast<uint16_t>(expected_id)) {
-            return inner_icmp->sequence();
+        if (inner_icmp && inner_icmp->id() == expected_id && inner_icmp->sequence() == expected_seq) {
+            return received_ip.src_addr().to_string();
         }
     } else if (received_icmp->type() == ICMP::ECHO_REPLY) {
-        if (received_icmp->id() == static_cast<uint16_t>(expected_id)) {
-            return received_icmp->sequence();
+        if (received_icmp->id() == expected_id && received_icmp->sequence() == expected_seq) {
+            return received_ip.src_addr().to_string();
         }
     }
-    return -1;
+    return std::nullopt;
 }
 
 // ────────────────────────────────────────────
@@ -147,8 +150,8 @@ static int extract_response_ttl(const char* buffer, int bytes, int expected_id) 
 class ProbeWorker {
 public:
     ProbeWorker(int ttl, IPv4Address dest, std::chrono::milliseconds interval,
-                int min_ttl, const std::string& iface)
-        : ttl_(ttl), min_ttl_(min_ttl), dest_addr_(dest), interval_(interval),
+                int min_ttl, uint16_t icmp_id, const std::string& iface)
+        : ttl_(ttl), min_ttl_(min_ttl), icmp_id_(icmp_id), dest_addr_(dest), interval_(interval),
           iface_name_(iface), current_ip_("*"), running_(true) {}
 
     /** 現在記録されている応答元IPアドレスを返す（スレッドセーフ）。 */
@@ -166,8 +169,10 @@ public:
         if (ms == 0) return std::string(TIMESTAMP_WIDTH, ' ');
         const std::time_t t      = ms / 1000;
         const int         ms_rem = static_cast<int>(ms % 1000);
+        std::tm tm_buf{};
+        localtime_r(&t, &tm_buf);
         std::ostringstream oss;
-        oss << std::put_time(std::localtime(&t), "%H:%M:%S")
+        oss << std::put_time(&tm_buf, "%H:%M:%S")
             << '.' << std::setfill('0') << std::setw(3) << ms_rem;
         return oss.str();
     }
@@ -202,9 +207,12 @@ public:
             }
         }
 
-        // 受信タイムアウト = interval の TIMEOUT_RATIO 倍
-        const long timeout_us = static_cast<long>(interval_.count() * 1000 * TIMEOUT_RATIO);
-        struct timeval tv{0, timeout_us};
+        // 受信タイムアウト = interval の TIMEOUT_RATIO 倍（最小 1ms、秒とマイクロ秒に分割）
+        const long long raw_timeout_us = static_cast<long long>(interval_.count() * 1000.0 * TIMEOUT_RATIO);
+        const long long timeout_us     = raw_timeout_us > 0 ? raw_timeout_us : 1000;
+        struct timeval tv{};
+        tv.tv_sec  = static_cast<time_t>(timeout_us / 1000000);
+        tv.tv_usec = static_cast<suseconds_t>(timeout_us % 1000000);
         setsockopt(sock.get(), SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
 
         while (running_) {
@@ -240,8 +248,8 @@ private:
             IP ip = IP(dest_addr_) / ICMP();
             ICMP& icmp = ip.rfind_pdu<ICMP>();
             icmp.type(ICMP::ECHO_REQUEST);
-            icmp.id(ttl_);
-            icmp.sequence(ttl_);
+            icmp.id(icmp_id_);
+            icmp.sequence(static_cast<uint16_t>(ttl_));
             ip.ttl(ttl_);
 
             auto serialized = ip.serialize();
@@ -272,11 +280,10 @@ private:
             if (bytes <= 0) break; // タイムアウトまたはエラー
 
             try {
-                const int response_ttl = extract_response_ttl(buffer, bytes, ttl_);
-                if (response_ttl == ttl_) {
-                    IP received_ip(reinterpret_cast<const uint8_t*>(buffer), bytes);
+                if (auto src_ip = extract_response_src_ip(
+                        buffer, bytes, icmp_id_, static_cast<uint16_t>(ttl_))) {
                     std::lock_guard<std::mutex> lock(mtx_);
-                    current_ip_ = received_ip.src_addr().to_string();
+                    current_ip_ = std::move(*src_ip);
                     break;
                 }
             } catch (...) {
@@ -288,6 +295,7 @@ private:
     // ── メンバ変数 ──────────────────────────────
     const int ttl_;
     const int min_ttl_;
+    const uint16_t icmp_id_;
     const IPv4Address dest_addr_;
     const std::chrono::milliseconds interval_;
     const std::string iface_name_;
@@ -310,10 +318,10 @@ class MultiTracer {
 public:
     MultiTracer(IPv4Address dest, int min_ttl, int max_ttl,
                 std::chrono::milliseconds interval, const std::string& iface)
-        : dest_addr_(dest), min_ttl_(min_ttl), max_ttl_(max_ttl),
-          interval_(interval), iface_name_(iface) {
+        : interval_(interval) {
+        const uint16_t icmp_id = static_cast<uint16_t>(getpid() & 0xFFFF);
         for (int ttl = min_ttl; ttl <= max_ttl; ++ttl) {
-            workers_.push_back(std::make_unique<ProbeWorker>(ttl, dest, interval, min_ttl, iface));
+            workers_.push_back(std::make_unique<ProbeWorker>(ttl, dest, interval, min_ttl, icmp_id, iface));
         }
     }
 
@@ -336,6 +344,9 @@ public:
             print_results();
         }
 
+        if (g_stop_requested) {
+            std::cout << "\n終了中...\n";
+        }
         stop();
         for (auto& t : worker_threads) {
             if (t.joinable()) t.join();
@@ -350,6 +361,7 @@ public:
 private:
     /** min_ttl ワーカーの送信時刻と全ホップのIPを1行で標準出力に出力する。 */
     void print_results() const {
+        if (workers_.empty()) return;
         // タイムスタンプは min_ttl ワーカー（workers_[0]）の送信時刻を使う
         std::cout << std::left << std::setw(TIMESTAMP_WIDTH) << workers_[0]->get_send_timestamp() << '|';
         for (const auto& w : workers_) {
@@ -359,12 +371,7 @@ private:
     }
 
     // ── メンバ変数 ──────────────────────────────
-    const IPv4Address dest_addr_;
-    const int min_ttl_;
-    const int max_ttl_;
     const std::chrono::milliseconds interval_;
-    const std::string iface_name_;
-
     std::vector<std::unique_ptr<ProbeWorker>> workers_;
 };
 
@@ -373,7 +380,6 @@ private:
 // ────────────────────────────────────────────
 
 static void signal_handler(int /*signum*/) {
-    std::cout << "\n終了中...\n";
     g_stop_requested = true;
 }
 
@@ -416,10 +422,17 @@ int main(int argc, char* argv[]) {
     double interval = 1.0;
     std::string iface;
 
-    for (int i = 1; i < argc; ++i) {
-        const std::string arg = argv[i];
-        if (arg == "-t") {
-            if (++i < argc) {
+    try {
+        for (int i = 1; i < argc; ++i) {
+            const std::string arg = argv[i];
+            if (arg == "-h" || arg == "--help") {
+                print_usage(argv[0]);
+                return 0;
+            } else if (arg == "-t") {
+                if (++i >= argc) {
+                    std::cerr << "エラー: -t には TTL の値を指定してください。\n";
+                    return 1;
+                }
                 const std::string range = argv[i];
                 const size_t comma = range.find(',');
                 if (comma != std::string::npos) {
@@ -428,24 +441,46 @@ int main(int argc, char* argv[]) {
                 } else {
                     max_ttl = std::stoi(range);
                 }
+            } else if (arg == "-i") {
+                if (++i >= argc) {
+                    std::cerr << "エラー: -i には送信間隔（秒）を指定してください。\n";
+                    return 1;
+                }
+                interval = std::stod(argv[i]);
+            } else if (arg == "-if") {
+                if (++i >= argc) {
+                    std::cerr << "エラー: -if にはインタフェース名を指定してください。\n";
+                    return 1;
+                }
+                iface = argv[i];
+            } else if (!arg.empty() && arg[0] != '-') {
+                dest_host = arg;
+            } else {
+                std::cerr << "エラー: 不明なオプション '" << arg << "'\n";
+                print_usage(argv[0]);
+                return 1;
             }
-        } else if (arg == "-i") {
-            if (++i < argc) interval = std::stod(argv[i]);
-        } else if (arg == "-if") {
-            if (++i < argc) iface = argv[i];
-        } else if (arg[0] != '-') {
-            dest_host = arg;
         }
-    }
 
-    if (dest_host.empty()) {
-        std::cerr << "エラー: 宛先ホストが指定されていません。\n";
-        print_usage(argv[0]);
-        return 1;
-    }
+        if (dest_host.empty()) {
+            std::cerr << "エラー: 宛先ホストが指定されていません。\n";
+            print_usage(argv[0]);
+            return 1;
+        }
+        if (min_ttl < 1 || max_ttl > 255 || min_ttl > max_ttl) {
+            std::cerr << "エラー: TTL の範囲は 1 ～ 255（min <= max）で指定してください。\n";
+            return 1;
+        }
+        if (interval <= 0.0) {
+            std::cerr << "エラー: 送信間隔は 0 より大きい値を指定してください。\n";
+            return 1;
+        }
 
-    try {
-        signal(SIGINT, signal_handler);
+        struct sigaction sa{};
+        sa.sa_handler = signal_handler;
+        sigemptyset(&sa.sa_mask);
+        sigaction(SIGINT, &sa, nullptr);
+        sigaction(SIGTERM, &sa, nullptr);
 
         IPv4Address dest_ip;
         try {

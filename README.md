@@ -1,4 +1,4 @@
-﻿# mini_scripts
+# mini_scripts
 
 
 - alarm-window (PowerShell Win)<br />
@@ -31,7 +31,7 @@
   各ホップへのICMPプローブを並列実行し、経路の変化を継続的にモニタリングするリアルタイム tracer route ツールです。
 
 - MultiRoute.cs, MultiRoute.csproj (C# Win)<br />
-  multiroute の .Net 9 版
+  multiroute の .Net 10 版
 
 - netrouteview_lng.ini<br />
   Windows のルーティングを GUI で確認、操作できるアプリケーションの日本語化ファイル<br />
