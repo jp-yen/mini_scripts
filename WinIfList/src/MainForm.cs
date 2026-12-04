@@ -25,6 +25,7 @@ namespace WinIfList
         private Button _renewButton;
         private Button _releaseRenewButton;
         private Button _propertiesButton;
+        private Button _pingButton;
         private Button _ncpaButton;
         private Button _columnsButton;
         private CheckBox _showDownCheck;
@@ -46,18 +47,40 @@ namespace WinIfList
         private ToolStripStatusLabel _countStatusLabel;
         private ToolStripStatusLabel _actionStatusLabel;
 
+        private class LegendToggleItem
+        {
+            public string Label { get; set; }
+            public Button Button { get; set; }
+            public Color ActiveBackColor { get; set; }
+            public Color ActiveForeColor { get; set; }
+            public AdapterCategory[] Categories { get; set; }
+            public bool IsDownToggle { get; set; }
+            public bool IsEnabled { get; set; }
+        }
+
         private ContextMenuStrip _contextMenu;
+
+        private List<LegendToggleItem> _legendToggles;
+        private LegendToggleItem _downLegendToggle;
+        private Button _legendResetButton;
+        private Font _legendOnFont;
+        private Font _legendOffFont;
+        private ToolTip _toolTip;
+        private bool _syncingShowDown;
 
         private CollectionResult _lastResult;
         private List<DisplayNode> _displayedNodes;
         private bool _isBusy;
+        private bool _isUpdatingGrid;
         private int _sortColumnIndex;
         private SortOrder _sortOrder;
+        private Font _boldFont;
 
         public MainForm()
         {
             _displayedNodes = new List<DisplayNode>();
             _columnMenuItems = new List<ToolStripMenuItem>();
+            _legendToggles = new List<LegendToggleItem>();
             _sortColumnIndex = -1;
             _sortOrder = SortOrder.None;
             InitializeUi();
@@ -71,6 +94,10 @@ namespace WinIfList
             this.MinimumSize = new Size(1020, 560);
             this.StartPosition = FormStartPosition.CenterScreen;
             this.Font = new Font("Yu Gothic UI", 9.5f, FontStyle.Regular);
+            _boldFont = new Font(this.Font, FontStyle.Bold);
+            _legendOnFont = new Font(this.Font.FontFamily, 8.5f, FontStyle.Bold);
+            _legendOffFont = new Font(this.Font.FontFamily, 8.5f, FontStyle.Regular);
+            _toolTip = new ToolTip();
             this.KeyPreview = true;
             this.KeyDown += MainForm_KeyDown;
 
@@ -116,7 +143,7 @@ namespace WinIfList
             _elevateButton.ForeColor = Color.White;
             _elevateButton.FlatStyle = FlatStyle.Flat;
             _elevateButton.FlatAppearance.BorderSize = 0;
-            _elevateButton.Font = new Font(this.Font, FontStyle.Bold);
+            _elevateButton.Font = _boldFont;
             _elevateButton.Cursor = Cursors.Hand;
             _elevateButton.Click += ElevateButton_Click;
 
@@ -124,7 +151,7 @@ namespace WinIfList
             _warningLabel.Dock = DockStyle.Fill;
             _warningLabel.ForeColor = Color.FromArgb(102, 60, 0);
             _warningLabel.TextAlign = ContentAlignment.MiddleLeft;
-            _warningLabel.Font = new Font(this.Font, FontStyle.Bold);
+            _warningLabel.Font = _boldFont;
             _warningLabel.Text = "管理者権限で実行されていないため、Hyper-V 仮想スイッチとのネスト関係を取得できません。フラット一覧で表示しています。";
 
             _warningPanel.Controls.Add(_warningLabel);
@@ -156,6 +183,9 @@ namespace WinIfList
             _propertiesButton = CreateToolbarButton("プロパティを開く (IP設定)", 164);
             _propertiesButton.Click += delegate { OpenSelectedProperties(); };
 
+            _pingButton = CreateToolbarButton("Ping 試験...", 92);
+            _pingButton.Click += delegate { OpenPingDialog(); };
+
             _ncpaButton = CreateToolbarButton("ネットワーク接続 (ncpa.cpl)", 174);
             _ncpaButton.Click += delegate { OpenNcpaControlPanel(); };
 
@@ -167,7 +197,20 @@ namespace WinIfList
             _showDownCheck.AutoSize = true;
             _showDownCheck.Checked = true;
             _showDownCheck.Margin = new Padding(10, 5, 6, 0);
-            _showDownCheck.CheckedChanged += delegate { ApplyFilterAndBind(); };
+            _showDownCheck.CheckedChanged += delegate
+            {
+                if (_syncingShowDown)
+                {
+                    return;
+                }
+                if (_downLegendToggle != null)
+                {
+                    _downLegendToggle.IsEnabled = _showDownCheck.Checked;
+                    ApplyLegendButtonVisual(_downLegendToggle);
+                    UpdateLegendResetButton();
+                }
+                ApplyFilterAndBind(GetSelectedNodeId());
+            };
 
             _showLoopbackCheck = new CheckBox();
             _showLoopbackCheck.Text = "Loopback/Tunnel";
@@ -190,6 +233,7 @@ namespace WinIfList
             toolbarFlow.Controls.Add(_renewButton);
             toolbarFlow.Controls.Add(_releaseRenewButton);
             toolbarFlow.Controls.Add(_propertiesButton);
+            toolbarFlow.Controls.Add(_pingButton);
             toolbarFlow.Controls.Add(_ncpaButton);
             toolbarFlow.Controls.Add(_columnsButton);
             toolbarFlow.Controls.Add(_showDownCheck);
@@ -198,27 +242,89 @@ namespace WinIfList
             toolbarFlow.Controls.Add(_searchBox);
             _toolbarPanel.Controls.Add(toolbarFlow);
 
-            // Legend Bar
+            // Legend Bar (Toggle filter buttons)
             _legendPanel = new FlowLayoutPanel();
             _legendPanel.Dock = DockStyle.Top;
-            _legendPanel.Height = 28;
+            _legendPanel.AutoSize = true;
+            _legendPanel.AutoSizeMode = AutoSizeMode.GrowAndShrink;
             _legendPanel.BackColor = Color.White;
-            _legendPanel.Padding = new Padding(10, 3, 10, 3);
-            _legendPanel.WrapContents = false;
+            _legendPanel.Padding = new Padding(10, 4, 10, 4);
+            _legendPanel.WrapContents = true;
 
             Label legendTitle = new Label();
-            legendTitle.Text = "属性凡例:";
+            legendTitle.Text = "属性凡例 (切替):";
             legendTitle.AutoSize = true;
             legendTitle.ForeColor = Color.DimGray;
-            legendTitle.Margin = new Padding(0, 3, 6, 0);
+            legendTitle.Margin = new Padding(0, 5, 6, 2);
             _legendPanel.Controls.Add(legendTitle);
 
-            AddLegendChip("物理 (有線)", Color.FromArgb(236, 244, 255), Color.FromArgb(30, 64, 175));
-            AddLegendChip("物理 (Wi-Fi)", Color.FromArgb(235, 249, 240), Color.FromArgb(22, 101, 52));
-            AddLegendChip("Hyper-V スイッチ", Color.FromArgb(255, 245, 224), Color.FromArgb(146, 64, 14));
-            AddLegendChip("Hyper-V vEthernet", Color.FromArgb(243, 238, 255), Color.FromArgb(107, 33, 168));
-            AddLegendChip("仮想 / VPN", Color.FromArgb(232, 248, 248), Color.FromArgb(15, 118, 110));
-            AddLegendChip("未接続 / 無効", Color.FromArgb(247, 247, 249), Color.FromArgb(120, 125, 132));
+            AddLegendToggleButton(
+                "物理 (有線)",
+                Color.FromArgb(236, 244, 255),
+                Color.FromArgb(30, 64, 175),
+                new AdapterCategory[] { AdapterCategory.PhysicalEthernet },
+                false);
+            AddLegendToggleButton(
+                "物理 (Wi-Fi)",
+                Color.FromArgb(235, 249, 240),
+                Color.FromArgb(22, 101, 52),
+                new AdapterCategory[] { AdapterCategory.PhysicalWifi },
+                false);
+            AddLegendToggleButton(
+                "Hyper-V スイッチ",
+                Color.FromArgb(255, 245, 224),
+                Color.FromArgb(146, 64, 14),
+                new AdapterCategory[]
+                {
+                    AdapterCategory.HyperVSwitchExternal,
+                    AdapterCategory.HyperVSwitchInternal,
+                    AdapterCategory.HyperVSwitchPrivate
+                },
+                false);
+            AddLegendToggleButton(
+                "Hyper-V vEthernet",
+                Color.FromArgb(243, 238, 255),
+                Color.FromArgb(107, 33, 168),
+                new AdapterCategory[] { AdapterCategory.HyperVVirtualAdapter },
+                false);
+            AddLegendToggleButton(
+                "仮想 / VPN",
+                Color.FromArgb(232, 248, 248),
+                Color.FromArgb(15, 118, 110),
+                new AdapterCategory[] { AdapterCategory.VirtualOther, AdapterCategory.Vpn },
+                false);
+            AddLegendToggleButton(
+                "Bluetooth",
+                Color.FromArgb(242, 244, 248),
+                Color.FromArgb(71, 85, 105),
+                new AdapterCategory[] { AdapterCategory.Bluetooth },
+                false);
+            _downLegendToggle = AddLegendToggleButton(
+                "未接続 / 無効",
+                Color.FromArgb(247, 247, 249),
+                Color.FromArgb(100, 106, 115),
+                null,
+                true);
+
+            _legendResetButton = new Button();
+            _legendResetButton.Text = "すべてON";
+            _legendResetButton.AutoSize = true;
+            _legendResetButton.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+            _legendResetButton.Height = 24;
+            _legendResetButton.FlatStyle = FlatStyle.Flat;
+            _legendResetButton.FlatAppearance.BorderSize = 1;
+            _legendResetButton.FlatAppearance.BorderColor = Color.FromArgb(203, 213, 225);
+            _legendResetButton.BackColor = Color.FromArgb(248, 250, 252);
+            _legendResetButton.ForeColor = Color.FromArgb(71, 85, 105);
+            _legendResetButton.Font = _legendOffFont;
+            _legendResetButton.Padding = new Padding(5, 1, 5, 1);
+            _legendResetButton.Margin = new Padding(4, 1, 0, 1);
+            _legendResetButton.Cursor = Cursors.Hand;
+            _legendResetButton.UseVisualStyleBackColor = false;
+            _legendResetButton.Enabled = false;
+            _legendResetButton.Click += delegate { ResetLegendFilters(); };
+            _toolTip.SetToolTip(_legendResetButton, "すべての属性フィルタを ON に戻します");
+            _legendPanel.Controls.Add(_legendResetButton);
 
             // Main SplitContainer
             _mainSplit = new SplitContainer();
@@ -243,14 +349,14 @@ namespace WinIfList
             _grid.BorderStyle = BorderStyle.FixedSingle;
             _grid.GridColor = Color.FromArgb(226, 232, 240);
             _grid.CellBorderStyle = DataGridViewCellBorderStyle.Single;
-            _grid.AutoSizeRowsMode = DataGridViewAutoSizeRowsMode.AllCells;
+            _grid.AutoSizeRowsMode = DataGridViewAutoSizeRowsMode.None;
             _grid.ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.DisableResizing;
             _grid.ColumnHeadersHeight = 32;
             _grid.EnableHeadersVisualStyles = false;
 
             _grid.ColumnHeadersDefaultCellStyle.BackColor = Color.FromArgb(241, 245, 249);
             _grid.ColumnHeadersDefaultCellStyle.ForeColor = Color.FromArgb(30, 41, 59);
-            _grid.ColumnHeadersDefaultCellStyle.Font = new Font(this.Font, FontStyle.Bold);
+            _grid.ColumnHeadersDefaultCellStyle.Font = _boldFont;
             _grid.ColumnHeadersDefaultCellStyle.SelectionBackColor = Color.FromArgb(241, 245, 249);
             _grid.ColumnHeadersDefaultCellStyle.SelectionForeColor = Color.FromArgb(30, 41, 59);
 
@@ -275,6 +381,7 @@ namespace WinIfList
             _grid.CellDoubleClick += Grid_CellDoubleClick;
             _grid.CellMouseDown += Grid_CellMouseDown;
             _grid.ColumnHeaderMouseClick += Grid_ColumnHeaderMouseClick;
+            _grid.ColumnWidthChanged += Grid_ColumnWidthChanged;
 
             BuildContextMenu();
             BuildColumnToggleMenu();
@@ -350,18 +457,174 @@ namespace WinIfList
             return btn;
         }
 
-        private void AddLegendChip(string text, Color backColor, Color foreColor)
+        private LegendToggleItem AddLegendToggleButton(
+            string label,
+            Color backColor,
+            Color foreColor,
+            AdapterCategory[] categories,
+            bool isDownToggle)
         {
-            Label lbl = new Label();
-            lbl.Text = text;
-            lbl.AutoSize = true;
-            lbl.BackColor = backColor;
-            lbl.ForeColor = foreColor;
-            lbl.BorderStyle = BorderStyle.FixedSingle;
-            lbl.Padding = new Padding(4, 1, 4, 1);
-            lbl.Margin = new Padding(0, 1, 8, 1);
-            lbl.Font = new Font(this.Font.FontFamily, 8.5f, FontStyle.Bold);
-            _legendPanel.Controls.Add(lbl);
+            Button btn = new Button();
+            btn.AutoSize = true;
+            btn.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+            btn.FlatStyle = FlatStyle.Flat;
+            btn.FlatAppearance.BorderSize = 1;
+            btn.Padding = new Padding(5, 1, 5, 1);
+            btn.Margin = new Padding(0, 1, 6, 1);
+            btn.Cursor = Cursors.Hand;
+            btn.UseVisualStyleBackColor = false;
+
+            LegendToggleItem item = new LegendToggleItem();
+            item.Label = label;
+            item.Button = btn;
+            item.ActiveBackColor = backColor;
+            item.ActiveForeColor = foreColor;
+            item.Categories = categories;
+            item.IsDownToggle = isDownToggle;
+            item.IsEnabled = true;
+
+            ApplyLegendButtonVisual(item);
+            _toolTip.SetToolTip(btn, string.Format("クリックで「{0}」の表示 ON/OFF を切り替え", label));
+
+            btn.Click += delegate
+            {
+                ToggleLegendItem(item);
+            };
+
+            _legendToggles.Add(item);
+            _legendPanel.Controls.Add(btn);
+            return item;
+        }
+
+        private void ToggleLegendItem(LegendToggleItem item)
+        {
+            item.IsEnabled = !item.IsEnabled;
+            ApplyLegendButtonVisual(item);
+
+            if (item.IsDownToggle)
+            {
+                _syncingShowDown = true;
+                try
+                {
+                    _showDownCheck.Checked = item.IsEnabled;
+                }
+                finally
+                {
+                    _syncingShowDown = false;
+                }
+            }
+
+            UpdateLegendResetButton();
+            _actionStatusLabel.Text = string.Format(
+                "属性フィルタ '{0}' を {1} にしました",
+                item.Label,
+                item.IsEnabled ? "ON" : "OFF");
+            ApplyFilterAndBind(GetSelectedNodeId());
+        }
+
+        private void ApplyLegendButtonVisual(LegendToggleItem item)
+        {
+            if (item.IsEnabled)
+            {
+                item.Button.Text = "✓ " + item.Label;
+                item.Button.BackColor = item.ActiveBackColor;
+                item.Button.ForeColor = item.ActiveForeColor;
+                item.Button.Font = _legendOnFont;
+                item.Button.FlatAppearance.BorderColor = item.ActiveForeColor;
+            }
+            else
+            {
+                item.Button.Text = "× " + item.Label;
+                item.Button.BackColor = Color.FromArgb(248, 249, 250);
+                item.Button.ForeColor = Color.FromArgb(165, 172, 182);
+                item.Button.Font = _legendOffFont;
+                item.Button.FlatAppearance.BorderColor = Color.FromArgb(214, 219, 226);
+            }
+        }
+
+        private void UpdateLegendResetButton()
+        {
+            if (_legendResetButton == null)
+            {
+                return;
+            }
+            bool anyDisabled = false;
+            foreach (LegendToggleItem item in _legendToggles)
+            {
+                if (!item.IsEnabled)
+                {
+                    anyDisabled = true;
+                    break;
+                }
+            }
+            _legendResetButton.Enabled = anyDisabled;
+        }
+
+        private HashSet<AdapterCategory> BuildEnabledCategorySet()
+        {
+            HashSet<AdapterCategory> set = new HashSet<AdapterCategory>();
+            foreach (LegendToggleItem item in _legendToggles)
+            {
+                if (!item.IsEnabled || item.Categories == null)
+                {
+                    continue;
+                }
+                for (int i = 0; i < item.Categories.Length; i++)
+                {
+                    set.Add(item.Categories[i]);
+                }
+            }
+            return set;
+        }
+
+        public void SetLegendFilterEnabled(string label, bool enabled)
+        {
+            foreach (LegendToggleItem item in _legendToggles)
+            {
+                if (string.Equals(item.Label, label, StringComparison.OrdinalIgnoreCase))
+                {
+                    if (item.IsEnabled != enabled)
+                    {
+                        ToggleLegendItem(item);
+                    }
+                    return;
+                }
+            }
+        }
+
+        public void ResetLegendFilters()
+        {
+            bool changed = false;
+            foreach (LegendToggleItem item in _legendToggles)
+            {
+                if (!item.IsEnabled)
+                {
+                    item.IsEnabled = true;
+                    ApplyLegendButtonVisual(item);
+                    changed = true;
+                }
+            }
+
+            if (_downLegendToggle != null && _showDownCheck.Checked != _downLegendToggle.IsEnabled)
+            {
+                _syncingShowDown = true;
+                try
+                {
+                    _showDownCheck.Checked = _downLegendToggle.IsEnabled;
+                }
+                finally
+                {
+                    _syncingShowDown = false;
+                }
+                changed = true;
+            }
+
+            UpdateLegendResetButton();
+            if (changed)
+            {
+                _actionStatusLabel.Text = "属性フィルタをすべて ON に戻しました";
+                ApplyFilterAndBind(GetSelectedNodeId());
+            }
         }
 
         private void BuildContextMenu()
@@ -376,6 +639,9 @@ namespace WinIfList
 
             ToolStripMenuItem relRenItem = new ToolStripMenuItem("DHCP Release && Renew");
             relRenItem.Click += delegate { ExecuteDhcpRenew(true); };
+
+            ToolStripMenuItem pingItem = new ToolStripMenuItem("Ping 試験...");
+            pingItem.Click += delegate { OpenPingDialog(); };
 
             ToolStripMenuItem copyIpItem = new ToolStripMenuItem("IP アドレスをコピー");
             copyIpItem.Click += delegate { CopySelectedIp(); };
@@ -392,6 +658,7 @@ namespace WinIfList
             _contextMenu.Items.Add(propItem);
             _contextMenu.Items.Add(renewItem);
             _contextMenu.Items.Add(relRenItem);
+            _contextMenu.Items.Add(pingItem);
             _contextMenu.Items.Add(new ToolStripSeparator());
             _contextMenu.Items.Add(copyIpItem);
             _contextMenu.Items.Add(copyMacItem);
@@ -526,8 +793,48 @@ namespace WinIfList
             }
         }
 
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                if (_boldFont != null)
+                {
+                    _boldFont.Dispose();
+                    _boldFont = null;
+                }
+                if (_legendOnFont != null)
+                {
+                    _legendOnFont.Dispose();
+                    _legendOnFont = null;
+                }
+                if (_legendOffFont != null)
+                {
+                    _legendOffFont.Dispose();
+                    _legendOffFont = null;
+                }
+                if (_toolTip != null)
+                {
+                    _toolTip.Dispose();
+                    _toolTip = null;
+                }
+            }
+            base.Dispose(disposing);
+        }
+
+        private void Grid_ColumnWidthChanged(object sender, DataGridViewColumnEventArgs e)
+        {
+            if (!_isUpdatingGrid && _grid != null && _grid.Rows.Count > 0)
+            {
+                _grid.AutoResizeRows(DataGridViewAutoSizeRowsMode.AllCells);
+            }
+        }
+
         private void Grid_ColumnHeaderMouseClick(object sender, DataGridViewCellMouseEventArgs e)
         {
+            if (e.Button != MouseButtons.Left)
+            {
+                return;
+            }
             if (e.ColumnIndex < 0 || e.ColumnIndex >= _grid.Columns.Count)
             {
                 return;
@@ -664,40 +971,58 @@ namespace WinIfList
                 sourceRoots,
                 _showDownCheck.Checked,
                 _showLoopbackCheck.Checked,
-                _searchBox.Text);
+                _searchBox.Text,
+                BuildEnabledCategorySet());
 
-            _grid.SuspendLayout();
-            _grid.Rows.Clear();
-
+            List<DataGridViewRow> rows = new List<DataGridViewRow>(_displayedNodes.Count);
             int rowToSelect = -1;
 
             foreach (DisplayNode node in _displayedNodes)
             {
-                int rowIndex = AddGridRow(node);
+                DataGridViewRow row = CreateGridRow(node);
                 if (!string.IsNullOrEmpty(restoreId))
                 {
                     if (node.Adapter != null && string.Equals(node.Adapter.Id, restoreId, StringComparison.OrdinalIgnoreCase))
                     {
-                        rowToSelect = rowIndex;
+                        rowToSelect = rows.Count;
                     }
                     else if (node.Switch != null && string.Equals(node.Switch.SwitchId, restoreId, StringComparison.OrdinalIgnoreCase))
                     {
-                        rowToSelect = rowIndex;
+                        rowToSelect = rows.Count;
                     }
                 }
+                rows.Add(row);
             }
 
-            if (rowToSelect >= 0 && rowToSelect < _grid.Rows.Count)
+            _isUpdatingGrid = true;
+            _grid.SuspendLayout();
+            try
             {
-                _grid.Rows[rowToSelect].Selected = true;
-            }
-            else if (_grid.Rows.Count > 0)
-            {
-                _grid.Rows[0].Selected = true;
-            }
+                _grid.Rows.Clear();
+                if (rows.Count > 0)
+                {
+                    _grid.Rows.AddRange(rows.ToArray());
+                }
 
-            _grid.AutoResizeRows(DataGridViewAutoSizeRowsMode.AllCells);
-            _grid.ResumeLayout();
+                if (rowToSelect >= 0 && rowToSelect < _grid.Rows.Count)
+                {
+                    _grid.Rows[rowToSelect].Selected = true;
+                }
+                else if (_grid.Rows.Count > 0)
+                {
+                    _grid.Rows[0].Selected = true;
+                }
+
+                if (_grid.Rows.Count > 0)
+                {
+                    _grid.AutoResizeRows(DataGridViewAutoSizeRowsMode.AllCells);
+                }
+            }
+            finally
+            {
+                _grid.ResumeLayout();
+                _isUpdatingGrid = false;
+            }
 
             int totalAdapters = _lastResult.Adapters.Count;
             int upAdapters = 0;
@@ -718,7 +1043,7 @@ namespace WinIfList
             UpdateButtonStates();
         }
 
-        private int AddGridRow(DisplayNode node)
+        private DataGridViewRow CreateGridRow(DisplayNode node)
         {
             string colTaskName = node.TreePrefix + node.Label;
             string colIpMask = "-";
@@ -758,7 +1083,9 @@ namespace WinIfList
                 colConn = "未装着";
             }
 
-            int idx = _grid.Rows.Add(
+            DataGridViewRow row = new DataGridViewRow();
+            row.CreateCells(
+                _grid,
                 colTaskName,
                 colIpMask,
                 colGw,
@@ -770,11 +1097,9 @@ namespace WinIfList
                 colSpeed,
                 colDhcpServer,
                 colVlan);
-
-            DataGridViewRow row = _grid.Rows[idx];
             row.Tag = node;
             ApplyRowColors(row, node);
-            return idx;
+            return row;
         }
 
         private void ApplyRowColors(DataGridViewRow row, DisplayNode node)
@@ -787,18 +1112,14 @@ namespace WinIfList
                 rowFore = Color.FromArgb(120, 53, 15);
             }
 
-            for (int i = 0; i < row.Cells.Count; i++)
-            {
-                row.Cells[i].Style.BackColor = rowBack;
-                row.Cells[i].Style.ForeColor = rowFore;
-                row.Cells[i].Style.Font = this.Font;
-            }
+            row.DefaultCellStyle.BackColor = rowBack;
+            row.DefaultCellStyle.ForeColor = rowFore;
 
             // Task name emphasis
             if (node.NodeKind == NodeKind.HyperVSwitch ||
                 (node.IsUp && (node.Category == AdapterCategory.PhysicalEthernet || node.Category == AdapterCategory.PhysicalWifi)))
             {
-                row.Cells[0].Style.Font = new Font(this.Font, FontStyle.Bold);
+                row.Cells[0].Style.Font = _boldFont;
             }
 
             // IP / Mask coloring
@@ -807,7 +1128,7 @@ namespace WinIfList
                 if (node.IsApipa && node.IsUp)
                 {
                     row.Cells[1].Style.ForeColor = Color.FromArgb(194, 65, 12);
-                    row.Cells[1].Style.Font = new Font(this.Font, FontStyle.Bold);
+                    row.Cells[1].Style.Font = _boldFont;
                 }
                 else if (node.Adapter.IsDhcpEnabled.HasValue && node.Adapter.IPv4Addresses.Count > 0)
                 {
@@ -821,17 +1142,17 @@ namespace WinIfList
             if (node.NodeKind == NodeKind.HyperVSwitch)
             {
                 row.Cells[5].Style.ForeColor = Color.FromArgb(146, 64, 14);
-                row.Cells[5].Style.Font = new Font(this.Font, FontStyle.Bold);
+                row.Cells[5].Style.Font = _boldFont;
             }
             else if (node.IsUp && node.IsApipa)
             {
                 row.Cells[5].Style.ForeColor = Color.FromArgb(194, 65, 12);
-                row.Cells[5].Style.Font = new Font(this.Font, FontStyle.Bold);
+                row.Cells[5].Style.Font = _boldFont;
             }
             else if (node.IsUp)
             {
                 row.Cells[5].Style.ForeColor = Color.FromArgb(21, 128, 61);
-                row.Cells[5].Style.Font = new Font(this.Font, FontStyle.Bold);
+                row.Cells[5].Style.Font = _boldFont;
             }
             else
             {
@@ -849,12 +1170,12 @@ namespace WinIfList
                 else if (catCode == 1)
                 {
                     row.Cells[7].Style.ForeColor = Color.FromArgb(21, 128, 61);
-                    row.Cells[7].Style.Font = new Font(this.Font, FontStyle.Bold);
+                    row.Cells[7].Style.Font = _boldFont;
                 }
                 else if (catCode == 2)
                 {
                     row.Cells[7].Style.ForeColor = Color.FromArgb(29, 78, 216);
-                    row.Cells[7].Style.Font = new Font(this.Font, FontStyle.Bold);
+                    row.Cells[7].Style.Font = _boldFont;
                 }
             }
 
@@ -863,7 +1184,7 @@ namespace WinIfList
             if (!string.IsNullOrEmpty(vlanText) && vlanText != "-")
             {
                 row.Cells[10].Style.ForeColor = Color.FromArgb(15, 118, 110);
-                row.Cells[10].Style.Font = new Font(this.Font, FontStyle.Bold);
+                row.Cells[10].Style.Font = _boldFont;
             }
         }
 
@@ -925,6 +1246,10 @@ namespace WinIfList
 
         private void Grid_SelectionChanged(object sender, EventArgs e)
         {
+            if (_isUpdatingGrid)
+            {
+                return;
+            }
             UpdateDetailsPane();
             UpdateButtonStates();
         }
@@ -1172,6 +1497,36 @@ namespace WinIfList
             }
         }
 
+        private void OpenPingDialog()
+        {
+            DisplayNode sel = GetSelectedNode();
+            AdapterInfo selectedAdapter = (sel != null && sel.NodeKind == NodeKind.Adapter) ? sel.Adapter : null;
+            List<AdapterInfo> allAdapters = (_lastResult != null && _lastResult.Adapters != null)
+                ? _lastResult.Adapters
+                : new List<AdapterInfo>();
+
+            PingDialog dlg = new PingDialog(
+                selectedAdapter,
+                allAdapters,
+                delegate(string summary)
+                {
+                    if (this.IsDisposed || !this.IsHandleCreated)
+                    {
+                        return;
+                    }
+                    this.BeginInvoke((MethodInvoker)delegate
+                    {
+                        AppendLog(summary);
+                        _actionStatusLabel.Text = summary;
+                    });
+                });
+            dlg.FormClosed += delegate
+            {
+                dlg.Dispose();
+            };
+            dlg.Show(this);
+        }
+
         private void CopySelectedIp()
         {
             DisplayNode sel = GetSelectedNode();
@@ -1274,6 +1629,16 @@ namespace WinIfList
                 {
                     sb.AppendLine("PASS: Privilege warning banner state is consistent.");
                 }
+            }
+
+            if (_pingButton == null || !_pingButton.Visible || !_pingButton.Enabled)
+            {
+                ok = false;
+                sb.AppendLine("FAIL: Ping test button is not initialized/visible/enabled.");
+            }
+            else
+            {
+                sb.AppendLine("PASS: Ping test button initialized and visible.");
             }
 
             if (_grid.Rows.Count == 0)
@@ -1390,6 +1755,78 @@ namespace WinIfList
                 }
                 sb.AppendLine(string.Format("PASS: Header click sorting verified (Col0 Asc='{0}', Col0 Desc='{1}', Col8 Speed glyph=Ascending).", firstAsc, firstDesc));
                 ClearSort();
+
+                // Test attribute legend toggle buttons
+                if (_legendToggles.Count != 7)
+                {
+                    ok = false;
+                    sb.AppendLine(string.Format("FAIL: Expected 7 legend toggle buttons, got {0}.", _legendToggles.Count));
+                }
+                else
+                {
+                    bool allButtonsVisible = true;
+                    foreach (LegendToggleItem lt in _legendToggles)
+                    {
+                        if (lt.Button == null || !lt.Button.Visible)
+                        {
+                            allButtonsVisible = false;
+                            break;
+                        }
+                    }
+                    if (!allButtonsVisible)
+                    {
+                        ok = false;
+                        sb.AppendLine("FAIL: One or more legend toggle buttons are not visible.");
+                    }
+                    else
+                    {
+                        int initialRowCount = _grid.Rows.Count;
+                        SetLegendFilterEnabled("物理 (Wi-Fi)", false);
+                        bool anyWifiVisible = false;
+                        foreach (DataGridViewRow r in _grid.Rows)
+                        {
+                            DisplayNode dn = r.Tag as DisplayNode;
+                            if (dn != null && dn.Category == AdapterCategory.PhysicalWifi)
+                            {
+                                anyWifiVisible = true;
+                                break;
+                            }
+                        }
+                        if (anyWifiVisible)
+                        {
+                            ok = false;
+                            sb.AppendLine("FAIL: Toggling '物理 (Wi-Fi)' OFF left Wi-Fi rows visible.");
+                        }
+
+                        SetLegendFilterEnabled("未接続 / 無効", false);
+                        bool anyDownVisible = false;
+                        foreach (DataGridViewRow r in _grid.Rows)
+                        {
+                            DisplayNode dn = r.Tag as DisplayNode;
+                            if (dn != null && !dn.IsUp)
+                            {
+                                anyDownVisible = true;
+                                break;
+                            }
+                        }
+                        if (_showDownCheck.Checked || anyDownVisible)
+                        {
+                            ok = false;
+                            sb.AppendLine("FAIL: Toggling '未接続 / 無効' OFF failed to sync checkbox or hide down rows.");
+                        }
+
+                        ResetLegendFilters();
+                        if (!_showDownCheck.Checked || _grid.Rows.Count != initialRowCount)
+                        {
+                            ok = false;
+                            sb.AppendLine(string.Format("FAIL: ResetLegendFilters failed to restore rows ({0} vs {1}).", _grid.Rows.Count, initialRowCount));
+                        }
+                        else
+                        {
+                            sb.AppendLine("PASS: Attribute legend ON/OFF toggle buttons and reset verified.");
+                        }
+                    }
+                }
             }
 
             report = sb.ToString();

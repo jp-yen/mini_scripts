@@ -1567,16 +1567,23 @@ namespace WinIfList
             bool showLoopbackTunnel,
             string searchText)
         {
+            return FlattenForDisplay(roots, showDown, showLoopbackTunnel, searchText, null);
+        }
+
+        public static List<DisplayNode> FlattenForDisplay(
+            List<DisplayNode> roots,
+            bool showDown,
+            bool showLoopbackTunnel,
+            string searchText,
+            HashSet<AdapterCategory> enabledCategories)
+        {
             string query = string.IsNullOrWhiteSpace(searchText) ? string.Empty : searchText.Trim();
             List<DisplayNode> visibleRoots = new List<DisplayNode>();
 
             foreach (DisplayNode root in roots)
             {
-                DisplayNode filtered = FilterNodeRecursive(root, showDown, showLoopbackTunnel, query);
-                if (filtered != null)
-                {
-                    visibleRoots.Add(filtered);
-                }
+                List<DisplayNode> filtered = FilterNodeRecursive(root, showDown, showLoopbackTunnel, query, enabledCategories);
+                visibleRoots.AddRange(filtered);
             }
 
             List<DisplayNode> output = new List<DisplayNode>();
@@ -1587,26 +1594,34 @@ namespace WinIfList
             return output;
         }
 
-        private static DisplayNode FilterNodeRecursive(
+        private static List<DisplayNode> FilterNodeRecursive(
             DisplayNode node,
             bool showDown,
             bool showLoopbackTunnel,
-            string query)
+            string query,
+            HashSet<AdapterCategory> enabledCategories)
         {
             List<DisplayNode> visibleChildren = new List<DisplayNode>();
             foreach (DisplayNode child in node.Children)
             {
-                DisplayNode filteredChild = FilterNodeRecursive(child, showDown, showLoopbackTunnel, query);
-                if (filteredChild != null)
-                {
-                    visibleChildren.Add(filteredChild);
-                }
+                List<DisplayNode> filteredChildren = FilterNodeRecursive(
+                    child,
+                    showDown,
+                    showLoopbackTunnel,
+                    query,
+                    enabledCategories);
+                visibleChildren.AddRange(filteredChildren);
             }
 
-            bool selfMatches = MatchesFilter(node, showDown, showLoopbackTunnel, query);
-            if (!selfMatches && visibleChildren.Count == 0)
+            if (!MatchesCategoryAndStatus(node, showDown, showLoopbackTunnel, enabledCategories))
             {
-                return null;
+                return visibleChildren;
+            }
+
+            bool selfMatchesQuery = MatchesSearchQuery(node, query);
+            if (!selfMatchesQuery && visibleChildren.Count == 0)
+            {
+                return new List<DisplayNode>();
             }
 
             DisplayNode copy = new DisplayNode();
@@ -1620,35 +1635,51 @@ namespace WinIfList
             copy.Adapter = node.Adapter;
             copy.Switch = node.Switch;
             copy.Children = visibleChildren;
-            return copy;
+            return new List<DisplayNode> { copy };
         }
 
-        private static bool MatchesFilter(
+        private static bool MatchesCategoryAndStatus(
             DisplayNode node,
             bool showDown,
             bool showLoopbackTunnel,
-            string query)
+            HashSet<AdapterCategory> enabledCategories)
         {
-            if (node.NodeKind == NodeKind.Adapter && node.Adapter != null)
+            bool isLoopbackOrTunnel =
+                (node.Adapter != null && node.Adapter.IsLoopbackOrTunnel) ||
+                node.Category == AdapterCategory.LoopbackOrTunnel;
+
+            if (isLoopbackOrTunnel)
             {
-                AdapterInfo a = node.Adapter;
-                if (!showLoopbackTunnel && a.IsLoopbackOrTunnel)
+                if (!showLoopbackTunnel)
                 {
                     return false;
                 }
-                if (!showDown && !a.IsUp)
+                if (!showDown && !node.IsUp)
                 {
                     return false;
                 }
+                return true;
             }
-            else if (node.NodeKind == NodeKind.OfflinePhysicalPlaceholder)
+
+            if (!showDown)
             {
-                if (!showDown)
+                if ((node.NodeKind == NodeKind.Adapter && node.Adapter != null && !node.Adapter.IsUp) ||
+                    node.NodeKind == NodeKind.OfflinePhysicalPlaceholder)
                 {
                     return false;
                 }
             }
 
+            if (enabledCategories != null && !enabledCategories.Contains(node.Category))
+            {
+                return false;
+            }
+
+            return true;
+        }
+
+        private static bool MatchesSearchQuery(DisplayNode node, string query)
+        {
             if (string.IsNullOrEmpty(query))
             {
                 return true;
@@ -2567,6 +2598,40 @@ namespace WinIfList
                 else
                 {
                     sb.AppendLine("PASS: Synthetic Hyper-V nesting (connected external, unplugged external placeholder, internal switch).");
+                }
+
+                // Test category filtering and child promotion when Hyper-V switches are hidden
+                HashSet<AdapterCategory> noSwitchCategories = new HashSet<AdapterCategory>
+                {
+                    AdapterCategory.PhysicalEthernet,
+                    AdapterCategory.PhysicalWifi,
+                    AdapterCategory.HyperVVirtualAdapter,
+                    AdapterCategory.VirtualOther,
+                    AdapterCategory.Vpn,
+                    AdapterCategory.Bluetooth
+                };
+                List<DisplayNode> promotedNodes = FlattenForDisplay(tree, true, true, string.Empty, noSwitchCategories);
+                int switchNodeCount = 0;
+                int vethNodeCount = 0;
+                foreach (DisplayNode pn in promotedNodes)
+                {
+                    if (pn.NodeKind == NodeKind.HyperVSwitch)
+                    {
+                        switchNodeCount++;
+                    }
+                    else if (pn.Adapter != null && pn.Adapter.Category == AdapterCategory.HyperVVirtualAdapter)
+                    {
+                        vethNodeCount++;
+                    }
+                }
+                if (switchNodeCount != 0 || vethNodeCount != 3)
+                {
+                    passed = false;
+                    sb.AppendLine(string.Format("FAIL: Category filter promotion expected 0 switches and 3 vEthernet nodes, got {0} switches and {1} vEthernet.", switchNodeCount, vethNodeCount));
+                }
+                else
+                {
+                    sb.AppendLine("PASS: Category filter hides Hyper-V switches while promoting visible child vEthernet nodes.");
                 }
 
                 List<DisplayNode> flatFallback = BuildFlatList(synthAdapters);

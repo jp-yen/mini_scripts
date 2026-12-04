@@ -71,6 +71,15 @@ namespace WinIfList
                     allPassed = false;
                 }
 
+                string pingReport;
+                bool pingOk = PingDialog.RunSelfTest(out pingReport);
+                fullReport.AppendLine("=== PingDialog Self-Test ===");
+                fullReport.AppendLine(pingReport);
+                if (!pingOk)
+                {
+                    allPassed = false;
+                }
+
                 using (MainForm form = new MainForm())
                 {
                     form.ShowInTaskbar = false;
